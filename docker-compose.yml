@@ -1,0 +1,29 @@
+# Quick start:
+#   cp .env.example .env      # then fill in SECRET_KEY and your auth settings
+#   docker compose up -d
+services:
+  kiosk-fleet:
+    build: .
+    # Or use a published image instead of building:
+    # image: ghcr.io/<your-github-user>/kiosk-fleet:latest
+    container_name: kiosk-fleet
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_PATH: /data/kiosk-fleet.db
+    ports:
+      # Bound to localhost: put a reverse proxy (Caddy, nginx, an Authentik outpost) in front.
+      # Use "3000:3000" only if something else restricts who can reach this port.
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - kiosk-fleet-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  kiosk-fleet-data:

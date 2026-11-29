@@ -1,0 +1,11 @@
+# gitleaks configuration: the default rules plus a project allowlist.
+# Only obviously fake test/mock values are allowlisted; real-looking secrets still fail.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Fake credentials used by the mock Kiosker server and tests"
+regexes = [
+  '''mock-token-\d+''',
+  '''very-secret-token-ABC123''',
+]

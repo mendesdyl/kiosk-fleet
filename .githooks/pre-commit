@@ -1,0 +1,14 @@
+#!/bin/sh
+# Blocks commits that contain secrets. Installed by `pnpm install` (git config core.hooksPath .githooks).
+# Needs gitleaks: https://github.com/gitleaks/gitleaks#installing  (e.g. brew install gitleaks)
+if command -v gitleaks >/dev/null 2>&1; then
+  exec gitleaks git --pre-commit --staged --redact --config .gitleaks.toml --verbose
+elif command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+  exec docker run --rm -v "$(pwd):/repo" -w /repo ghcr.io/gitleaks/gitleaks:v8.30.1 \
+    git --pre-commit --staged --redact --config .gitleaks.toml /repo
+else
+  echo "pre-commit: gitleaks is not installed, so staged changes cannot be scanned for secrets." >&2
+  echo "Install it (brew install gitleaks) or set SKIP_GITLEAKS=1 to commit anyway." >&2
+  [ "${SKIP_GITLEAKS:-0}" = "1" ] && exit 0
+  exit 1
+fi
