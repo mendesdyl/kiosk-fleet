@@ -5,7 +5,8 @@ services:
   kiosk-fleet:
     build: .
     # Or use a published image instead of building:
-    # image: ghcr.io/<your-github-user>/kiosk-fleet:latest
+    # image: ghcr.io/<your-github-user>/kiosk-fleet:latest   # newest v* release tag
+    # image: ghcr.io/<your-github-user>/kiosk-fleet:main     # every push to main
     container_name: kiosk-fleet
     restart: unless-stopped
     env_file: .env
