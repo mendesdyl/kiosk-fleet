@@ -1,4 +1,4 @@
-import { ConfigError, loadConfig } from "../src/config/env.js";
+import { loadConfig } from "../src/config/env.js";
 import { deriveKey } from "../src/crypto/secret-key.js";
 import { SecretBox } from "../src/crypto/secretbox.js";
 import { openDatabase } from "../src/db/client.js";
@@ -32,6 +32,7 @@ try {
   }
   close();
 } catch (err) {
-  console.error(err instanceof ConfigError ? err.message : err);
+  // Print the message only, never the error object with its config fields.
+  console.error(err instanceof Error ? err.message : String(err));
   process.exit(1);
 }
