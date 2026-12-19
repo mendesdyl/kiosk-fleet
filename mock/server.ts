@@ -11,6 +11,9 @@ import { MockKiosker } from "./kiosker.js";
  *   curl -X POST localhost:18080/devices/Garage  -d '{"offline":false}'
  *   curl -X POST localhost:18080/devices/Kitchen -d '{"slowMs":0}'
  *   curl -X POST localhost:18080/devices/Bedroom -d '{"battery":80,"charging":true}'
+ *   curl -X POST localhost:18080/devices/Office  -d '{"rejectToken":true}'   # answer 401
+ *
+ * Scripted scenarios on top of this API: `pnpm run scenario --list` (mock/scenarios.ts).
  */
 const devices = new Map<string, MockKiosker>();
 for (const opts of MOCK_FLEET) {
@@ -29,6 +32,7 @@ const summary = () =>
     foreground: m.state.foreground,
     offline: m.state.offline,
     slowMs: m.state.slowMs,
+    rejectToken: m.state.rejectToken,
     battery: m.state.battery,
     charging: m.state.charging,
     url: m.state.url,
@@ -61,6 +65,7 @@ const control = http.createServer(async (req, res) => {
     if (typeof body.slowMs === "number") dev.setSlow(body.slowMs);
     if (typeof body.battery === "number") dev.state.battery = body.battery;
     if (typeof body.charging === "boolean") dev.state.charging = body.charging;
+    if (typeof body.rejectToken === "boolean") dev.state.rejectToken = body.rejectToken;
     return send(
       200,
       summary().find((s) => s.name === dev.state.name),

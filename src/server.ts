@@ -1,6 +1,7 @@
 import { createAuth } from "./auth/strategies.js";
 import type { Config } from "./config/env.js";
 import { type AppContext, createContext } from "./core/context.js";
+import { Notifier } from "./core/notifications/notifier.js";
 import { Poller } from "./core/poller.js";
 import { Scheduler } from "./core/scheduler.js";
 import { deriveKey } from "./crypto/secret-key.js";
@@ -17,7 +18,8 @@ export function buildServer(config: Config, logger: Logger, opts: { now?: () => 
   const ctx: AppContext = createContext(config, repo, logger, opts.now);
   const poller = new Poller(ctx);
   const scheduler = new Scheduler(ctx);
+  const notifier = new Notifier(ctx);
   const auth = createAuth(config, repo, logger, opts.now);
   const app = createApp({ ctx, poller, auth });
-  return { app, ctx, poller, scheduler, auth, closeDb: close };
+  return { app, ctx, poller, scheduler, notifier, auth, closeDb: close };
 }

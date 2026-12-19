@@ -8,6 +8,8 @@ export interface AppEvents {
   /** Device list changed (add/remove/rename/group); clients reload the grid. */
   devices: Record<string, never>;
   activity: Record<string, never>;
+  /** A scheduled run failed for good (retries exhausted or not retryable). */
+  runFailed: { deviceId: number; deviceName: string; scheduleName: string; error: string };
 }
 
 export class EventBus {

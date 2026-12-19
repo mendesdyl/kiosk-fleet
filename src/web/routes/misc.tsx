@@ -1,9 +1,15 @@
 import type { Context, Hono } from "hono";
 import type { AppEnv } from "../../auth/types.js";
 import { isValidTimezone } from "../../config/env.js";
+import { deliver } from "../../core/notifications/channels.js";
+import {
+  type NotificationSecret,
+  type NotificationSettings,
+  parseNotificationForm,
+} from "../../core/notifications/settings.js";
 import { adminOnly, canAct, feature, idParam, readBody, viewCtx, type WebDeps } from "../app.js";
 import { ActivityPage, ActivityTable } from "../views/activity.js";
-import { SettingsPage } from "../views/settings.js";
+import { type NotificationsPanelProps, NotifyTestResult, SettingsPage } from "../views/settings.js";
 
 function activityFilter(c: Context) {
   const q = (k: string) => c.req.query(k)?.trim() || undefined;
@@ -48,6 +54,23 @@ export function miscRoutes(app: Hono<AppEnv>, deps: WebDeps): void {
       .map((g) => ({ ...g, deviceCount: devices.filter((d) => d.groupId === g.id).length }));
   };
 
+  const notificationsPanel = (
+    extra: Partial<NotificationsPanelProps> = {},
+  ): NotificationsPanelProps | undefined => {
+    if (!ctx.config.features.notifications) return undefined;
+    const store = ctx.notifications;
+    return {
+      values: store.get(),
+      has: {
+        ntfyPassword: store.hasSecret("ntfyPassword"),
+        ntfyToken: store.hasSecret("ntfyToken"),
+        webhookUrl: store.hasSecret("webhookUrl"),
+      },
+      timezone: ctx.settings.get().defaultTimezone,
+      ...extra,
+    };
+  };
+
   app.get("/settings", adminOnly(), (c) =>
     c.html(
       <SettingsPage
@@ -56,8 +79,83 @@ export function miscRoutes(app: Hono<AppEnv>, deps: WebDeps): void {
         groups={groupsWithCounts()}
         config={ctx.config}
         saved={c.req.query("saved") === "1"}
+        notifications={notificationsPanel({ saved: c.req.query("notifications") === "saved" })}
       />,
     ),
+  );
+
+  /** Saved secrets for the auth mode in use; switching mode forgets the others. */
+  const secretsFor = (n: NotificationSettings): NotificationSecret[] =>
+    n.ntfy.auth === "basic" ? ["ntfyPassword"] : n.ntfy.auth === "token" ? ["ntfyToken"] : [];
+
+  app.post("/settings/notifications", feature(deps, "notifications"), canAct(deps), async (c) => {
+    const raw = await readBody(c);
+    const store = ctx.notifications;
+    const { values, secrets, errors } = parseNotificationForm(raw, store.get());
+    const keep = secretsFor(values);
+    if (values.ntfy.enabled && keep[0] && !secrets[keep[0]] && !store.hasSecret(keep[0]))
+      errors.push(
+        values.ntfy.auth === "basic"
+          ? "ntfy password is required"
+          : "ntfy access token is required",
+      );
+    if (values.webhook.enabled && !secrets.webhookUrl && !store.hasSecret("webhookUrl"))
+      errors.push("Webhook URL is required to enable the webhook");
+    if (errors.length) {
+      return c.html(
+        <SettingsPage
+          v={viewCtx(c, deps)}
+          values={ctx.settings.get()}
+          groups={groupsWithCounts()}
+          config={ctx.config}
+          notifications={notificationsPanel({ values, errors })}
+        />,
+        400,
+      );
+    }
+    for (const name of ["ntfyPassword", "ntfyToken"] as const) {
+      if (!keep.includes(name)) store.setSecret(name, "");
+      else if (secrets[name]) store.setSecret(name, secrets[name]);
+    }
+    if (secrets.webhookUrl) store.setSecret("webhookUrl", secrets.webhookUrl);
+    store.set(values);
+    ctx.logger.info("notification settings changed", {
+      actor: c.get("identity")?.user.name ?? "?",
+    });
+    return c.redirect("/settings?notifications=saved#notifications", 303);
+  });
+
+  // Sends a test message with the form's current values (unsaved), falling back
+  // to saved secrets for blank password/token/URL fields.
+  app.post(
+    "/settings/notifications/test",
+    feature(deps, "notifications"),
+    canAct(deps),
+    async (c) => {
+      const raw = await readBody(c);
+      const store = ctx.notifications;
+      const { values, secrets, errors } = parseNotificationForm(raw, store.get());
+      if (errors.length) return c.html(<NotifyTestResult results={[]} errors={errors} />);
+      const secret = (name: NotificationSecret) =>
+        secrets[name] ??
+        (name === "webhookUrl" || secretsFor(values).includes(name)
+          ? store.getSecret(name)
+          : undefined);
+      const results = await deliver(
+        values,
+        secret,
+        {
+          event: "test",
+          title: "kiosk-fleet test",
+          message:
+            "Notifications are working. You will get messages like this when a kiosk needs attention.",
+          priority: 3,
+          tags: ["test_tube"],
+        },
+        ctx.now(),
+      );
+      return c.html(<NotifyTestResult results={results} />);
+    },
   );
 
   app.post("/settings", canAct(deps), async (c) => {

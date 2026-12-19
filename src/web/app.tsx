@@ -1,7 +1,3 @@
-import { readdirSync, readFileSync } from "node:fs";
-import { createRequire } from "node:module";
-import { extname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { type Context, Hono, type MiddlewareHandler } from "hono";
 import { streamSSE } from "hono/streaming";
 import { type Sessions, safeEqual } from "../auth/session.js";
@@ -10,6 +6,7 @@ import type { FeatureFlags } from "../config/env.js";
 import type { AppContext } from "../core/context.js";
 import type { Poller } from "../core/poller.js";
 import { APP_TITLE } from "../meta.js";
+import { staticAssets } from "./assets.js";
 import { apiRoutes } from "./routes/api.js";
 import { deviceRoutes } from "./routes/devices.js";
 import { miscRoutes } from "./routes/misc.js";
@@ -113,44 +110,11 @@ export function adminOnly(): MiddlewareHandler<AppEnv> {
 }
 
 // ---------------------------------------------------------------------------
-// static assets (read once into memory; tiny)
-// ---------------------------------------------------------------------------
-
-const MIME: Record<string, string> = {
-  ".css": "text/css; charset=utf-8",
-  ".js": "text/javascript; charset=utf-8",
-  ".svg": "image/svg+xml",
-  ".png": "image/png",
-  ".webmanifest": "application/manifest+json",
-};
-
-function loadStatic(): Map<string, { body: Uint8Array; type: string }> {
-  const dir = fileURLToPath(new URL("./static", import.meta.url));
-  const files = new Map<string, { body: Uint8Array; type: string }>();
-  for (const name of readdirSync(dir)) {
-    files.set(name, {
-      body: readFileSync(join(dir, name)),
-      type: MIME[extname(name)] ?? "application/octet-stream",
-    });
-  }
-  const require = createRequire(import.meta.url);
-  files.set("htmx.min.js", {
-    body: readFileSync(require.resolve("htmx.org/dist/htmx.min.js")),
-    type: MIME[".js"] as string,
-  });
-  files.set("sse.js", {
-    body: readFileSync(require.resolve("htmx-ext-sse/dist/sse.js")),
-    type: MIME[".js"] as string,
-  });
-  return files;
-}
-
-// ---------------------------------------------------------------------------
 
 export function createApp(deps: WebDeps): Hono<AppEnv> {
   const { ctx, auth } = deps;
   const app = new Hono<AppEnv>();
-  const assets = loadStatic();
+  const assets = staticAssets();
 
   app.use("*", async (c, next) => {
     await next();

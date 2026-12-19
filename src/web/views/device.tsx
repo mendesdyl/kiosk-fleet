@@ -6,19 +6,32 @@ import { ActivityTable } from "./activity.js";
 import { OverrideNote, StatusDot, shortError } from "./device-card.js";
 import { CmdButton, Csrf, Layout, RelTime, type ViewCtx } from "./layout.js";
 
-const SIMPLE_ACTIONS: ActionKey[] = [
-  "refresh",
-  "home",
-  "backward",
-  "forward",
-  "blackout.off",
-  "screenPower.on",
-  "screenPower.off",
-  "screensaver.dismiss",
-  "screensaver.enable",
-  "screensaver.disable",
-  "clearCache",
-  "clearCookies",
+/**
+ * Device-page action groups, in display order. The first group is shown
+ * prominently; the rest sit under "More actions". Each has a one-line hint so
+ * it is clear what a button does on the kiosk (not in this dashboard).
+ */
+const GROUPS: { title: string; hint: string; keys: ActionKey[] }[] = [
+  {
+    title: "Page on the kiosk",
+    hint: "Navigate the web page the kiosk is showing.",
+    keys: ["home", "backward", "forward"],
+  },
+  {
+    title: "Screen",
+    hint: "Turn the display on or off, or set its brightness.",
+    keys: ["screenPower.on", "screenPower.off"],
+  },
+  {
+    title: "Screensaver",
+    hint: "The kiosk app's own screensaver.",
+    keys: ["screensaver.dismiss", "screensaver.enable", "screensaver.disable"],
+  },
+  {
+    title: "Maintenance",
+    hint: "Clears the kiosk app's browser data. The page reloads and may need a sign-in again.",
+    keys: ["clearCache", "clearCookies"],
+  },
 ];
 
 function fmtBool(v: boolean | null | undefined, yes: string, no: string) {
@@ -155,82 +168,111 @@ function Actions({ dv, v }: { dv: DeviceView; v: ViewCtx }) {
   const id = dv.d.id;
   const has = (k: ActionKey) => dv.actions.includes(k);
   if (!v.canAct || !dv.d.enabled || !dv.provider?.implemented) return null;
+  const btn = (k: ActionKey, variant?: string) => (
+    <CmdButton
+      target="device"
+      targetId={id}
+      action={k}
+      label={ACTION_INFO[k].label}
+      variant={variant}
+      confirm={k.startsWith("clear") ? `${ACTION_INFO[k].label} on ${dv.d.name}?` : undefined}
+    />
+  );
+  const groups = GROUPS.map((g) => ({ ...g, keys: g.keys.filter(has) }));
+  const screenGroupHasBrightness = has("brightness");
   return (
     <section class="panel">
       <h2>Actions</h2>
-      <div class="actions">
-        {SIMPLE_ACTIONS.filter(has).map((k) => (
-          <CmdButton
-            target="device"
-            targetId={id}
-            action={k}
-            label={ACTION_INFO[k].label}
-            confirm={k.startsWith("clear") ? `${ACTION_INFO[k].label} on ${dv.d.name}?` : undefined}
-          />
-        ))}
-        {has("blackout.on") && (
-          <CmdButton
-            target="device"
-            targetId={id}
-            action="blackout.on"
-            label="Blackout"
-            variant="ghost"
-          />
-        )}
+      <p class="note">These act on the kiosk itself, not on this dashboard.</p>
+      <div class="actions main-actions">
+        {has("refresh") && btn("refresh", "primary big")}
+        {has("blackout.on") && btn("blackout.on", "big")}
+        {has("blackout.off") && btn("blackout.off", "big")}
       </div>
+      <p class="hint">
+        {has("refresh") && "Reload page: reloads the web page shown on the kiosk. "}
+        {has("blackout.on") && "Blackout covers the screen with a black overlay; Wake removes it."}
+      </p>
       {dv.provider.notes?.["blackout.on"] && has("blackout.on") && (
         <p class="note">{dv.provider.notes["blackout.on"]}</p>
       )}
-      {has("loadUrl") && (
-        <form class="row" hx-post="/commands" hx-target="#toasts" hx-swap="afterbegin">
-          <input type="hidden" name="target" value="device" />
-          <input type="hidden" name="targetId" value={String(id)} />
-          <input type="hidden" name="action" value="loadUrl" />
-          <input type="url" name="url" placeholder="https://…" required aria-label="URL to load" />
-          <button class="btn" type="submit">
-            Load URL
-          </button>
-        </form>
-      )}
-      {has("blackout.on") && (
-        <details>
-          <summary>Blackout with options</summary>
-          <form class="stack" hx-post="/commands" hx-target="#toasts" hx-swap="afterbegin">
-            <input type="hidden" name="target" value="device" />
-            <input type="hidden" name="targetId" value={String(id)} />
-            <input type="hidden" name="action" value="blackout.on" />
-            <label>
-              Text <input type="text" name="text" maxlength={200} placeholder="(none)" />
-            </label>
-            <div class="row">
+      <details class="more-actions">
+        <summary>More actions</summary>
+        {groups.map(
+          (g) =>
+            (g.keys.length > 0 || (g.title === "Screen" && screenGroupHasBrightness)) && (
+              <div class="action-group">
+                <h3>{g.title}</h3>
+                <p class="hint">{g.hint}</p>
+                <div class="actions">{g.keys.map((k) => btn(k))}</div>
+                {g.title === "Page on the kiosk" && has("loadUrl") && (
+                  <form class="row" hx-post="/commands" hx-target="#toasts" hx-swap="afterbegin">
+                    <input type="hidden" name="target" value="device" />
+                    <input type="hidden" name="targetId" value={String(id)} />
+                    <input type="hidden" name="action" value="loadUrl" />
+                    <input
+                      type="url"
+                      name="url"
+                      placeholder="https://…"
+                      required
+                      aria-label="URL to open on the kiosk"
+                    />
+                    <button class="btn" type="submit">
+                      Open URL on kiosk
+                    </button>
+                  </form>
+                )}
+                {g.title === "Screen" && screenGroupHasBrightness && (
+                  <form class="row" hx-post="/commands" hx-target="#toasts" hx-swap="afterbegin">
+                    <input type="hidden" name="target" value="device" />
+                    <input type="hidden" name="targetId" value={String(id)} />
+                    <input type="hidden" name="action" value="brightness" />
+                    <input
+                      type="range"
+                      name="level"
+                      min={0}
+                      max={100}
+                      value="60"
+                      aria-label="Brightness"
+                    />
+                    <button class="btn" type="submit">
+                      Set brightness
+                    </button>
+                  </form>
+                )}
+              </div>
+            ),
+        )}
+        {has("blackout.on") && (
+          <div class="action-group">
+            <h3>Blackout with options</h3>
+            <p class="hint">Custom text and colours, and when the blackout ends by itself.</p>
+            <form class="stack" hx-post="/commands" hx-target="#toasts" hx-swap="afterbegin">
+              <input type="hidden" name="target" value="device" />
+              <input type="hidden" name="targetId" value={String(id)} />
+              <input type="hidden" name="action" value="blackout.on" />
               <label>
-                Background <input type="color" name="background" value="#000000" />
+                Text <input type="text" name="text" maxlength={200} placeholder="(none)" />
               </label>
+              <div class="row">
+                <label>
+                  Background <input type="color" name="background" value="#000000" />
+                </label>
+                <label>
+                  Text colour <input type="color" name="foreground" value="#ffffff" />
+                </label>
+              </div>
               <label>
-                Text colour <input type="color" name="foreground" value="#ffffff" />
+                Expire after (minutes, blank = app default)
+                <input type="number" name="expireMinutes" min={1} max={10080} inputmode="numeric" />
               </label>
-            </div>
-            <label>
-              Expire after (minutes, blank = app default)
-              <input type="number" name="expireMinutes" min={1} max={10080} inputmode="numeric" />
-            </label>
-            <button class="btn" type="submit">
-              Show blackout
-            </button>
-          </form>
-        </details>
-      )}
-      {has("brightness") && (
-        <form class="row" hx-post="/commands" hx-target="#toasts" hx-swap="afterbegin">
-          <input type="hidden" name="target" value="device" />
-          <input type="hidden" name="targetId" value={String(id)} />
-          <input type="hidden" name="action" value="brightness" />
-          <input type="range" name="level" min={0} max={100} value="60" aria-label="Brightness" />
-          <button class="btn" type="submit">
-            Set brightness
-          </button>
-        </form>
-      )}
+              <button class="btn" type="submit">
+                Show blackout
+              </button>
+            </form>
+          </div>
+        )}
+      </details>
     </section>
   );
 }

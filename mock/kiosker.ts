@@ -30,6 +30,8 @@ export interface MockState {
   foreground: boolean;
   offline: boolean;
   slowMs: number;
+  /** Answer 401 even to the right token (simulates a changed or revoked API token). */
+  rejectToken: boolean;
   battery: number;
   charging: boolean;
   url: string;
@@ -74,6 +76,7 @@ export class MockKiosker {
       foreground: opts.foreground ?? true,
       offline: opts.offline ?? false,
       slowMs: opts.slowMs ?? 0,
+      rejectToken: false,
       battery: opts.battery ?? 87,
       charging: opts.charging ?? true,
       url: START_URL,
@@ -195,7 +198,7 @@ export class MockKiosker {
     if (this.#opts.allowedIps && !this.#opts.allowedIps.includes(ip)) {
       return send(403, { error: true, reason: "IP Filtering failed" });
     }
-    if (req.headers.authorization !== `Bearer ${this.#opts.token}`) {
+    if (this.state.rejectToken || req.headers.authorization !== `Bearer ${this.#opts.token}`) {
       return send(401, { error: true, reason: "Unauthorized" });
     }
     const key = `${method} ${path}`;

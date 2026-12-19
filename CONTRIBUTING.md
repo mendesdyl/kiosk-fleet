@@ -2,22 +2,15 @@
 
 Thanks for helping! Small, focused pull requests are easiest to review.
 
+## Workflow
+
+All changes go through pull requests to the protected `main` branch, and CI must pass before merging. Do not push to `main` directly.
+
+Questions and ideas go to [GitHub Discussions](https://github.com/mendesdyl/kiosk-fleet/discussions); bugs go to [Issues](https://github.com/mendesdyl/kiosk-fleet/issues).
+
 ## Setup
 
-```bash
-pnpm install          # also installs the git pre-commit hook (.githooks/)
-pnpm run mock         # fake Kiosker devices, in one terminal
-SECRET_KEY=$(pnpm -s run gen-secret) AUTH_MODE=none DATABASE_PATH=./data/dev.db pnpm run mock:seed
-SECRET_KEY=... AUTH_MODE=none DATABASE_PATH=./data/dev.db pnpm run dev
-```
-
-Before opening a PR, run what CI runs:
-
-```bash
-pnpm run lint && pnpm run typecheck && pnpm test && pnpm run build
-```
-
-Schema changes: edit `src/db/schema.ts`, then `pnpm run db:generate` and commit the new migration.
+See [docs/development.md](docs/development.md) for the dev environment (`pnpm run dev:mock` gives you a full simulated fleet), the commands, and the checks CI runs. Releases are described in [docs/releasing.md](docs/releasing.md).
 
 ## Adding a kiosk app
 
