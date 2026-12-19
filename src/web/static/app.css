@@ -135,6 +135,13 @@ code {
   font-size: 0.9rem;
   color: var(--muted);
 }
+/* The sign-out form is a flex item; make it a flex box too so its button is
+   centred on the same line as the brand, nav links and user name. */
+.who > form {
+  display: flex;
+  align-items: center;
+  margin: 0;
+}
 @media (min-width: 760px) {
   .topbar nav {
     order: 0;
@@ -231,6 +238,8 @@ main.narrow {
   font-size: 0.9rem;
 }
 button.link {
+  display: inline-flex;
+  align-items: center;
   background: none;
   border: 0;
   color: var(--accent);
@@ -408,6 +417,30 @@ button.link {
 }
 .note.warn {
   color: var(--warn);
+}
+.hint {
+  font-size: 0.85rem;
+  color: var(--muted);
+  margin: 0.15rem 0 0.4rem;
+}
+.hint:empty {
+  display: none;
+}
+/* device page actions: main buttons first, the rest grouped under "More actions" */
+.main-actions .btn.big {
+  flex: 1 1 10rem;
+}
+.more-actions {
+  margin-top: 0.75rem;
+  border-top: 1px solid var(--line);
+  padding-top: 0.25rem;
+}
+.action-group {
+  margin-top: 0.75rem;
+}
+.action-group + .action-group {
+  border-top: 1px dashed var(--line);
+  padding-top: 0.75rem;
 }
 .actions {
   display: flex;

@@ -34,12 +34,12 @@ interface ActionInfo {
 }
 
 export const ACTION_INFO: Record<ActionKey, ActionInfo> = {
-  refresh: { label: "Refresh", capability: "refresh" },
-  home: { label: "Go home", capability: "home" },
-  forward: { label: "Forward", capability: "navigation" },
-  backward: { label: "Back", capability: "navigation" },
+  refresh: { label: "Reload page", capability: "refresh" },
+  home: { label: "Go to start page", capability: "home" },
+  forward: { label: "Page forward", capability: "navigation" },
+  backward: { label: "Page back", capability: "navigation" },
   loadUrl: { label: "Load URL", capability: "loadUrl", feature: "loadUrl", confirmBulk: true },
-  "blackout.on": { label: "Blackout", capability: "blackout", confirmBulk: true },
+  "blackout.on": { label: "Blackout screen", capability: "blackout", confirmBulk: true },
   "blackout.off": { label: "Wake (end blackout)", capability: "blackout" },
   "screensaver.enable": { label: "Enable screensaver", capability: "screensaverControl" },
   "screensaver.disable": { label: "Disable screensaver", capability: "screensaverControl" },

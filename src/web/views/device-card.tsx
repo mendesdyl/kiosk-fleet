@@ -126,7 +126,7 @@ export function DeviceCardInner({ dv, v }: { dv: DeviceView; v: ViewCtx }) {
       {canQuick && (
         <div class="quick">
           {dv.actions.includes("refresh") && (
-            <CmdButton target="device" targetId={d.id} action="refresh" label="Refresh" />
+            <CmdButton target="device" targetId={d.id} action="refresh" label="Reload page" />
           )}
           {(blackoutKey || screenKey) &&
             (asleep ? (

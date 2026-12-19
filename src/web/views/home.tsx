@@ -34,7 +34,7 @@ export function DeviceGrid({
                 target="group"
                 targetId={group.id}
                 action="refresh"
-                label="Refresh group"
+                label="Reload group"
                 variant="ghost"
               />
             )}
@@ -69,9 +69,9 @@ export function HomePage({
             <CmdButton
               target="all"
               action="refresh"
-              label="Refresh all"
+              label="Reload all pages"
               variant="primary big"
-              confirm={`Refresh all ${all.length} device(s)?`}
+              confirm={`Reload the page on all ${all.length} device(s)?`}
             />
           )}
           {anyBlackout && (

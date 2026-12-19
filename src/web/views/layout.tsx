@@ -2,6 +2,7 @@ import type { Child } from "hono/jsx";
 import type { User } from "../../auth/types.js";
 import type { FeatureFlags } from "../../config/env.js";
 import { APP_TITLE } from "../../meta.js";
+import { assetUrl } from "../assets.js";
 
 export interface ViewCtx {
   user: User;
@@ -35,12 +36,12 @@ export function Head({ title }: { title: string }) {
       <meta name="apple-mobile-web-app-title" content={APP_TITLE} />
       <title>{title === APP_TITLE ? title : `${title} · ${APP_TITLE}`}</title>
       <link rel="manifest" href="/manifest.webmanifest" />
-      <link rel="icon" href="/static/icon.svg" type="image/svg+xml" />
-      <link rel="apple-touch-icon" href="/static/icon-192.png" />
-      <link rel="stylesheet" href="/static/app.css" />
-      <script src="/static/htmx.min.js" defer></script>
-      <script src="/static/sse.js" defer></script>
-      <script src="/static/app.js" defer></script>
+      <link rel="icon" href={assetUrl("icon.svg")} type="image/svg+xml" />
+      <link rel="apple-touch-icon" href={assetUrl("icon-192.png")} />
+      <link rel="stylesheet" href={assetUrl("app.css")} />
+      <script src={assetUrl("htmx.min.js")} defer></script>
+      <script src={assetUrl("sse.js")} defer></script>
+      <script src={assetUrl("app.js")} defer></script>
     </head>
   );
 }
@@ -59,7 +60,7 @@ export function Layout(props: { v: ViewCtx; title: string; active?: string; chil
       <body hx-headers={JSON.stringify({ "X-CSRF-Token": v.csrf })} data-csrf={v.csrf}>
         <header class="topbar">
           <a href="/" class="brand">
-            <img src="/static/icon.svg" alt="" width="28" height="28" />
+            <img src={assetUrl("icon.svg")} alt="" width="28" height="28" />
             <span>{APP_TITLE}</span>
           </a>
           <nav>
