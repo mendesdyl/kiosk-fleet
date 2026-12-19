@@ -12,7 +12,8 @@ export interface FeatureFlags {
   clearData: boolean;
   preview: boolean;
   activityLog: boolean;
-  alerts: boolean;
+  /** Notifications section on the Settings page, and sending ntfy/webhook messages. */
+  notifications: boolean;
 }
 
 export interface Config {
@@ -59,7 +60,16 @@ export interface Config {
     tickSeconds: number;
   };
   activityRetentionDays: number;
-  alerts: { webhookUrl?: string; offlineMinutes: number; lowBatteryPercent: number };
+  /**
+   * v0.1.x alert settings (FEATURE_ALERTS / ALERT_*). Only read once, to import
+   * them into the Settings page's notification settings on first start.
+   */
+  legacyAlerts?: {
+    enabled: boolean;
+    webhookUrl: string;
+    offlineMinutes: number;
+    lowBatteryPercent: number;
+  };
 }
 
 export class ConfigError extends Error {
@@ -143,6 +153,8 @@ const EnvSchema = z.object({
   FEATURE_CLEAR_DATA: bool("FEATURE_CLEAR_DATA", true),
   FEATURE_PREVIEW: bool("FEATURE_PREVIEW", true),
   FEATURE_ACTIVITY_LOG: bool("FEATURE_ACTIVITY_LOG", true),
+  FEATURE_NOTIFICATIONS: bool("FEATURE_NOTIFICATIONS", true),
+  // v0.1.x alerts: imported once into the notification settings, then ignored.
   FEATURE_ALERTS: bool("FEATURE_ALERTS", false),
 
   POLL_INTERVAL_SECONDS: int("POLL_INTERVAL_SECONDS", 30, 5, 3600),
@@ -359,17 +371,24 @@ export function loadConfig(env: Record<string, string | undefined>): {
     clearData: e.FEATURE_CLEAR_DATA,
     preview: e.FEATURE_PREVIEW,
     activityLog: e.FEATURE_ACTIVITY_LOG,
-    alerts: e.FEATURE_ALERTS,
+    notifications: e.FEATURE_NOTIFICATIONS,
   };
-  if (features.alerts) {
-    if (!e.ALERT_WEBHOOK_URL) problems.push("FEATURE_ALERTS=true requires ALERT_WEBHOOK_URL");
-    else {
-      try {
-        const u = new URL(e.ALERT_WEBHOOK_URL);
-        if (u.protocol !== "https:" && u.protocol !== "http:") throw new Error();
-      } catch {
-        problems.push("ALERT_WEBHOOK_URL must be an http(s) URL");
-      }
+  let legacyAlerts: Config["legacyAlerts"];
+  if (e.ALERT_WEBHOOK_URL) {
+    try {
+      const u = new URL(e.ALERT_WEBHOOK_URL);
+      if (u.protocol !== "https:" && u.protocol !== "http:") throw new Error();
+      legacyAlerts = {
+        enabled: e.FEATURE_ALERTS,
+        webhookUrl: e.ALERT_WEBHOOK_URL,
+        offlineMinutes: e.ALERT_OFFLINE_MINUTES,
+        lowBatteryPercent: e.ALERT_LOW_BATTERY_PERCENT,
+      };
+      warnings.push(
+        "ALERT_WEBHOOK_URL is deprecated: it is imported once into Settings → Notifications; remove it from your environment afterwards",
+      );
+    } catch {
+      problems.push("ALERT_WEBHOOK_URL must be an http(s) URL");
     }
   }
 
@@ -400,11 +419,7 @@ export function loadConfig(env: Record<string, string | undefined>): {
       tickSeconds: e.SCHEDULER_TICK_SECONDS,
     },
     activityRetentionDays: e.ACTIVITY_RETENTION_DAYS,
-    alerts: {
-      ...(e.ALERT_WEBHOOK_URL ? { webhookUrl: e.ALERT_WEBHOOK_URL } : {}),
-      offlineMinutes: e.ALERT_OFFLINE_MINUTES,
-      lowBatteryPercent: e.ALERT_LOW_BATTERY_PERCENT,
-    },
+    ...(legacyAlerts ? { legacyAlerts } : {}),
   };
   return { config, warnings };
 }

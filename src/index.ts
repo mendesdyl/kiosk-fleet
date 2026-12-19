@@ -21,7 +21,7 @@ for (const w of warnings) {
   if (config.auth.mode === "none") console.error(`\n  !!! ${w} !!!\n`);
 }
 
-const { app, ctx, poller, scheduler, closeDb } = buildServer(config, logger);
+const { app, ctx, poller, scheduler, notifier, closeDb } = buildServer(config, logger);
 
 const server = serve({ fetch: app.fetch, hostname: config.host, port: config.port }, (info) => {
   logger.info(`${APP_NAME} ${APP_VERSION} listening`, {
@@ -36,6 +36,7 @@ const server = serve({ fetch: app.fetch, hostname: config.host, port: config.por
 
 poller.start();
 scheduler.start();
+notifier.start();
 // First reconcile once the first poll has had time to land, so a restart mid-window self-heals quickly.
 setTimeout(() => void scheduler.tick(), Math.min(config.poll.timeoutMs + 2000, 15_000));
 
@@ -46,6 +47,7 @@ const shutdown = (signal: string) => {
   logger.info("shutting down", { signal });
   poller.stop();
   scheduler.stop();
+  notifier.stop();
   server.close(() => {
     closeDb();
     process.exit(0);

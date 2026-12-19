@@ -94,7 +94,7 @@ describe("config and auth-mode safety", () => {
       clearData: true,
       preview: true,
       activityLog: true,
-      alerts: false,
+      notifications: true,
     });
     expect(config.readOnly).toBe(false);
     expect(
@@ -103,11 +103,31 @@ describe("config and auth-mode safety", () => {
     expect(problems(testEnv({ FEATURE_SCHEDULES: "maybe" })).join()).toMatch(/true or false/);
   });
 
-  it("alerts need a webhook URL", () => {
-    expect(problems(testEnv({ FEATURE_ALERTS: "true" })).join()).toMatch(/ALERT_WEBHOOK_URL/);
+  it("keeps v0.1.x ALERT_* settings only for a one-time import", () => {
+    expect(loadConfig(testEnv()).config.legacyAlerts).toBeUndefined();
+    const { config, warnings } = loadConfig(
+      testEnv({ FEATURE_ALERTS: "true", ALERT_WEBHOOK_URL: "https://hooks.example.com/x" }),
+    );
+    expect(config.legacyAlerts).toEqual({
+      enabled: true,
+      webhookUrl: "https://hooks.example.com/x",
+      offlineMinutes: 10,
+      lowBatteryPercent: 20,
+    });
+    expect(warnings.join()).toMatch(/deprecated/);
+    expect(problems(testEnv({ ALERT_WEBHOOK_URL: "ftp://x" })).join()).toMatch(/http\(s\)/);
   });
 
   it("rejects an invalid timezone", () => {
     expect(problems(testEnv({ TZ: "Mars/Olympus" })).join()).toMatch(/timezone/);
+  });
+});
+
+describe("version", () => {
+  it("package.json and APP_VERSION agree (bump both when releasing)", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { APP_VERSION } = await import("../../src/meta.js");
+    const pkg = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8"));
+    expect(APP_VERSION).toBe(pkg.version);
   });
 });

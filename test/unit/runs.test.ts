@@ -47,6 +47,8 @@ describe("one-shot schedules with retry", () => {
     const { clock, ctx, mock } = await setup("2026-06-15T04:50:00Z");
     ctx.repo.createSchedule(triggerSchedule(), ctx.now());
     await mock.setOffline(true);
+    const failures: unknown[] = [];
+    ctx.events.on("runFailed", (e) => failures.push(e));
     clock.set("2026-06-15T04:55:00Z");
     planTriggers(ctx);
     const delays: number[] = [];
@@ -63,6 +65,8 @@ describe("one-shot schedules with retry", () => {
     expect(run?.attempts).toBe(5);
     const log = ctx.repo.listActivity({ result: "error" })[0];
     expect(log?.detail).toMatch(/gave up after 5 attempt/);
+    // Only the final failure is reported (for notifications), not each retry.
+    expect(failures).toHaveLength(1);
   });
 
   it("runs pending retries immediately when the device comes back online", async () => {

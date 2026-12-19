@@ -1,6 +1,5 @@
 import type { DeviceRow } from "../db/repo.js";
 import { getProvider } from "../providers/registry.js";
-import { Alerts } from "./alerts.js";
 import type { AppContext } from "./context.js";
 import { createLimiter, type Limiter } from "./limit.js";
 
@@ -13,16 +12,11 @@ import { createLimiter, type Limiter } from "./limit.js";
 export class Poller {
   readonly #inFlight = new Set<number>();
   readonly #limit: Limiter;
-  readonly alerts: Alerts;
   #timer: NodeJS.Timeout | undefined;
   #stopped = true;
 
-  constructor(
-    private readonly ctx: AppContext,
-    alerts?: Alerts,
-  ) {
+  constructor(private readonly ctx: AppContext) {
     this.#limit = createLimiter(ctx.config.poll.concurrency);
-    this.alerts = alerts ?? new Alerts(ctx);
   }
 
   start(): void {
@@ -79,7 +73,6 @@ export class Poller {
         this.ctx.events.emit("device", { deviceId: device.id });
         if (state.reachable && !prev?.reachable)
           this.ctx.events.emit("online", { deviceId: device.id });
-        await this.alerts.check(still, state);
       });
     } catch (err) {
       this.ctx.logger.error("poll failed unexpectedly", {

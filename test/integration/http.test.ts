@@ -230,7 +230,7 @@ describe("feature flags and read-only mode", () => {
     const home = await call("/");
     const html = await home.clone().text();
     expect(html).toContain("Read-only mode");
-    expect(html).not.toContain("Refresh all");
+    expect(html).not.toContain("Reload all pages");
     const csrf = await csrfFrom(home);
     expect(
       (
@@ -351,5 +351,135 @@ describe("AUTH_MODE=password", () => {
     const out = await call("/logout", form({ _csrf: csrf }, cookie));
     expect(out.status).toBe(303);
     expect((await call("/", { headers: { cookie } })).status).toBe(302);
+  });
+});
+
+describe("notification settings", () => {
+  /** A stand-in ntfy server that records what it receives. */
+  async function fakeNtfy() {
+    const { createServer } = await import("node:http");
+    const got: { auth?: string; body: Json }[] = [];
+    const srv = createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (c: Buffer) => chunks.push(c));
+      req.on("end", () => {
+        got.push({
+          auth: req.headers.authorization,
+          body: JSON.parse(Buffer.concat(chunks).toString()),
+        });
+        const ok =
+          req.headers.authorization ===
+          `Basic ${Buffer.from("alerts:pw-123456").toString("base64")}`;
+        res.writeHead(ok ? 200 : 401).end("{}");
+      });
+    });
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+    const port = (srv.address() as { port: number }).port;
+    return { got, url: `http://127.0.0.1:${port}`, close: () => srv.close() };
+  }
+
+  const fields = (url: string, extra: Record<string, string> = {}) => ({
+    ntfyEnabled: "true",
+    ntfyServerUrl: url,
+    ntfyTopic: "kiosks",
+    ntfyAuth: "basic",
+    ntfyUsername: "alerts",
+    event_down: "true",
+    downAfterMinutes: "10",
+    reminderHours: "24",
+    lowBatteryPercent: "20",
+    quietStart: "22:00",
+    quietEnd: "07:00",
+    ...extra,
+  });
+
+  it("saves ntfy settings with a write-only, encrypted password and sends a test", async () => {
+    const { call, csrfFrom, ctx } = server();
+    const ntfy = await fakeNtfy();
+    try {
+      const csrf = await csrfFrom(await call("/settings"));
+      const missing = await call(
+        "/settings/notifications",
+        form({ _csrf: csrf, ...fields(ntfy.url) }),
+      );
+      expect(missing.status).toBe(400);
+      expect(await missing.text()).toContain("ntfy password is required");
+
+      const saved = await call(
+        "/settings/notifications",
+        form({ _csrf: csrf, ...fields(ntfy.url, { ntfyPassword: "pw-123456" }) }),
+      );
+      expect(saved.status).toBe(303);
+      const page = await (await call(saved.headers.get("location") ?? "")).text();
+      expect(page).toContain("Notification settings saved");
+      expect(page).not.toContain("pw-123456");
+      expect(page).toContain("set — leave blank to keep");
+      expect(
+        JSON.stringify(ctx.repo.getSetting("notifications.secret.ntfyPassword")),
+      ).not.toContain("pw-123456");
+      expect(ctx.notifications.get().ntfy).toMatchObject({
+        enabled: true,
+        topic: "kiosks",
+        auth: "basic",
+      });
+
+      // Blank password in the form = use the saved one.
+      const test = await call(
+        "/settings/notifications/test",
+        form({ _csrf: csrf, ...fields(ntfy.url) }),
+      );
+      expect(await test.text()).toContain("sent ✓");
+      expect(ntfy.got.at(-1)?.body).toMatchObject({ topic: "kiosks", title: "kiosk-fleet test" });
+
+      const wrong = await call(
+        "/settings/notifications/test",
+        form({ _csrf: csrf, ...fields(ntfy.url, { ntfyPassword: "nope" }) }),
+      );
+      expect(await wrong.text()).toContain("HTTP 401");
+
+      // Switching to no auth forgets the saved password.
+      await call(
+        "/settings/notifications",
+        form({ _csrf: csrf, ...fields(ntfy.url, { ntfyAuth: "none" }) }),
+      );
+      expect(ctx.notifications.hasSecret("ntfyPassword")).toBe(false);
+    } finally {
+      ntfy.close();
+    }
+  });
+
+  it("hides the section and returns 404 when FEATURE_NOTIFICATIONS=false", async () => {
+    const { call, csrfFrom } = server({ FEATURE_NOTIFICATIONS: "false" });
+    const settings = await call("/settings");
+    const csrf = await csrfFrom(settings.clone());
+    expect(await settings.text()).not.toContain('id="notifications"');
+    expect((await call("/settings/notifications", form({ _csrf: csrf }))).status).toBe(404);
+  });
+});
+
+describe("device page", () => {
+  it("leads with the main actions and groups the rest under More actions", async () => {
+    const { call, csrfFrom } = server();
+    const mock = await startMock();
+    mocks.push(mock);
+    const csrf = await csrfFrom(await call("/"));
+    const d = (await (
+      await call(
+        "/api/v1/devices",
+        json({ name: "Hallway", host: "127.0.0.1", port: mock.port, token: mock.token }, csrf),
+      )
+    ).json()) as Json;
+    const html = await (await call(`/devices/${d.id}`)).text();
+    const main = html.indexOf("main-actions");
+    const more = html.indexOf("More actions");
+    expect(main).toBeGreaterThan(0);
+    expect(more).toBeGreaterThan(main);
+    expect(html.indexOf("Reload page")).toBeLessThan(more);
+    expect(html.indexOf("Clear cache")).toBeGreaterThan(more);
+    for (const heading of ["Page on the kiosk", "Screensaver", "Maintenance"]) {
+      expect(html).toContain(`<h3>${heading}</h3>`);
+    }
+    // Static assets carry a content hash so upgrades are not served stale CSS.
+    expect(html).toMatch(/\/static\/app\.css\?v=[0-9a-f]{10}/);
   });
 });

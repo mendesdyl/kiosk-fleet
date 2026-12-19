@@ -248,8 +248,16 @@ export async function processRuns(ctx: AppContext, deviceId?: number): Promise<v
           const schedule = ctx.repo.getSchedule(run.scheduleId);
           const device = ctx.repo.getDevice(run.deviceId);
           const provider = device ? getProvider(device.provider) : undefined;
-          const finish = (status: "done" | "failed", error: string | null) =>
+          const finish = (status: "done" | "failed", error: string | null) => {
             ctx.repo.updateRun(run.id, { attempts: run.attempts + 1, status, lastError: error });
+            if (status === "failed" && schedule && device)
+              ctx.events.emit("runFailed", {
+                deviceId: device.id,
+                deviceName: device.name,
+                scheduleName: schedule.name,
+                error: error ?? "unknown error",
+              });
+          };
           if (!schedule || !device?.enabled || !provider?.implemented) {
             ctx.repo.updateRun(run.id, {
               attempts: run.attempts,
