@@ -2,7 +2,7 @@
   "name": "kiosk-fleet",
   "version": "0.1.0",
   "description": "An open-source UI to manage kiosk displays over their apps' remote-control APIs.",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "type": "module",
   "private": true,
   "engines": {
@@ -23,7 +23,9 @@
     "gen-secret": "node -e \"console.log(require('node:crypto').randomBytes(32).toString('base64'))\"",
     "db:generate": "drizzle-kit generate",
     "prepare": "git config core.hooksPath .githooks || true",
-    "mock:seed": "tsx mock/seed.ts"
+    "mock:seed": "tsx mock/seed.ts",
+    "dev:mock": "tsx scripts/dev-mock.ts",
+    "scenario": "tsx mock/scenarios.ts"
   },
   "pnpm": {
     "onlyBuiltDependencies": [
