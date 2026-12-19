@@ -86,7 +86,9 @@ if (seedCode !== 0) {
   stopAll(1);
 } else {
   run(["watch", "src/index.ts"], "app");
+  // Read PORT straight from process.env, not from `env`, which also holds SECRET_KEY.
+  const port = Number.parseInt(process.env.PORT ?? "", 10) || 3000;
   console.log(
-    `[dev:mock] dashboard: http://127.0.0.1:${env.PORT ?? 3000}  ·  scenarios: pnpm run scenario --list  ·  Ctrl-C to stop`,
+    `[dev:mock] dashboard: http://127.0.0.1:${port}  ·  scenarios: pnpm run scenario --list  ·  Ctrl-C to stop`,
   );
 }
