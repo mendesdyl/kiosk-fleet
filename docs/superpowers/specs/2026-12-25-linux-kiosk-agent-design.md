@@ -1,6 +1,6 @@
 # Linux kiosk agent: design
 
-Status: **draft, awaiting approval** (2026-12-25)
+Status: **approved** (2026-12-25)
 
 ## What and why
 
