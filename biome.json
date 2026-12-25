@@ -1,7 +1,15 @@
 {
   "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
   "files": {
-    "includes": ["**", "!dist", "!coverage", "!src/db/migrations/meta", "!**/*.min.js", "!**/*.md"]
+    "includes": [
+      "**",
+      "!dist",
+      "!dist-agent",
+      "!coverage",
+      "!src/db/migrations/meta",
+      "!**/*.min.js",
+      "!**/*.md"
+    ]
   },
   "formatter": {
     "enabled": true,
