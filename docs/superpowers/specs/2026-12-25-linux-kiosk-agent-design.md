@@ -210,6 +210,13 @@ There are no database, scheduler or authentication changes. The "Add device" for
 | An automatic update breaks the display | SSH still works for repair, since it does not depend on the kiosk service |
 | An old battery kept on charge can swell | Inspect it before mounting; stop using the tablet if the case bulges |
 
+**Tested** (Debian 13 arm64 container, Chromium 156, Cage 0.2.0, Node 20.19.2): both browser risks are cleared, so neither fallback is needed. The control pipe passes through Debian's launcher, and the cover tab shows and lifts on the screen with the kiosk page's state intact. Two rules follow:
+
+- Attach only to the kiosk page and the cover tab. Automatically attaching to every new tab freezes the page when it calls `window.open`.
+- Screenshot only the tab in front. Capturing a hidden tab is slow and often never answers.
+
+The tablet's Intel hardware and real display are still untested.
+
 ## Build order
 
 1. Prove browser control and the cover tab with a throwaway test.
