@@ -1,0 +1,11 @@
+[Unit]
+Description=Join the Wi-Fi again if it was given up on
+After=NetworkManager.service
+# Without NetworkManager the tablet is on a cable, or its Wi-Fi is managed some other way.
+ConditionPathExists=/usr/bin/nmcli
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/kiosk-agent/wifi.sh
+TimeoutStartSec=2min
+LogLevelMax=notice

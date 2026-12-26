@@ -125,9 +125,10 @@ if [ "$healthy" = no ]; then
 fi
 
 # It works: from now on the tablet starts into the kiosk.
-systemctl enable kiosk-agent.service kiosk-nightly.timer
+systemctl enable kiosk-agent.service kiosk-nightly.timer kiosk-wifi.timer
 kept=yes
 systemctl restart kiosk-nightly.timer || problem "The nightly job did not start. Reboot the tablet."
+systemctl restart kiosk-wifi.timer || problem "The Wi-Fi check did not start. Reboot the tablet."
 systemctl mask getty@tty1.service || problem "The text login on the first screen could not be turned off."
 # The alias link is how Debian's login screens are enabled; gdm3 has nothing else to disable.
 if [ -L /etc/systemd/system/display-manager.service ]; then

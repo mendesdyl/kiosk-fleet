@@ -277,7 +277,7 @@ sudo reboot                              # restart the tablet
 If the tablet had a desktop, setup printed the commands, and they are in `/var/log/kiosk-agent-setup-result`. Use those lines. They look like this:
 
 ```bash
-sudo systemctl disable --now kiosk-agent kiosk-nightly.timer
+sudo systemctl disable --now kiosk-agent kiosk-nightly.timer kiosk-wifi.timer
 sudo systemctl unmask getty@tty1
 sudo ln -sf /usr/lib/systemd/system/gdm3.service /etc/systemd/system/display-manager.service
 sudo systemctl set-default graphical.target
@@ -297,6 +297,10 @@ sudo systemctl disable --now kiosk-firewall
 ```
 
 This allows passwords and other networks again. Run setup again once key login over Tailscale works.
+
+### The tablet is off the network
+
+If its Wi-Fi was refused for a while (blocked in the router's app, or the router restarted), it tries again every minute and comes back by itself. If it is still away after five minutes, check that it is not blocked, then hold the power button until the tablet turns off and press it once to start it.
 
 ## Checklist on the Surface
 

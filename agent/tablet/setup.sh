@@ -462,10 +462,10 @@ fi
 
 step "Installing the kiosk services."
 install -d -o root -g root -m 0755 "$LIB" /opt/kiosk-agent /opt/kiosk-agent/releases
-install -o root -g root -m 0755 "$HERE/apply-release.sh" "$HERE/nightly.sh" "$LIB/"
+install -o root -g root -m 0755 "$HERE/apply-release.sh" "$HERE/nightly.sh" "$HERE/wifi.sh" "$LIB/"
 install -o root -g root -m 0644 "$HERE/kiosk-agent.pam" /etc/pam.d/kiosk-agent
 install -o root -g root -m 0644 "$HERE/kiosk-agent.service" "$HERE/kiosk-nightly.service" \
-  "$HERE/kiosk-nightly.timer" /etc/systemd/system/
+  "$HERE/kiosk-nightly.timer" "$HERE/kiosk-wifi.service" "$HERE/kiosk-wifi.timer" /etc/systemd/system/
 systemctl daemon-reload
 install -o root -g root -m 0755 "$HERE/finish.sh" "$HERE/way-back.sh" "$LIB/"
 install -o root -g root -m 0755 "$HERE/kiosk-agent-update.sh" /usr/local/sbin/kiosk-agent-update
