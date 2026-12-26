@@ -1,6 +1,7 @@
 node_modules/
 dist/
 dist-agent/
+dist-release/
 coverage/
 data/
 *.db

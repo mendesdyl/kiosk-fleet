@@ -82,7 +82,7 @@ check() {
   fi
   # The token is read inside Node: never an argument, never an environment variable.
   # shellcheck disable=SC2016 # JavaScript, not shell.
-  timeout 10 node -e '
+  timeout 10 "$(command -v /usr/bin/node node | head -n 1)" -e '
     const { readFileSync } = require("node:fs");
     const { listenHost, port = 8090, token } = JSON.parse(readFileSync(process.argv[1], "utf8"));
     const host = listenHost.includes(":") ? `[${listenHost}]` : listenHost;

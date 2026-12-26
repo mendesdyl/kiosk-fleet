@@ -1,16 +1,21 @@
 #!/usr/bin/env bash
-# Turns a Debian 13 computer into a kiosk. Run by agent/install.sh over SSH; safe to run again.
-# Usage: sudo bash setup.sh --server-address <the address the SSH session arrived on>
+# Turns a Debian 13 computer into a kiosk. Safe to run again.
+# On the tablet, from an unpacked release:  sudo kiosk-agent/tablet/setup.sh [--start-url <page>]
+# From a computer, agent/install.sh runs it over SSH and adds --server-address <address>.
 set -euo pipefail
 
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 export LC_ALL=C.UTF-8
+# Without a terminal nothing may be read: what is on stdin is not ours (`sudo -S` takes its
+# password there), and no program started here may consume it either.
+[ -t 0 ] || exec </dev/null
 
 HERE="$(cd "$(dirname "$0")" && pwd -P)"
 RELEASE="$(dirname "$HERE")"
 CONFIG=/etc/kiosk-agent/config.json
 LIB=/usr/local/lib/kiosk-agent
-KIOSK_HOME=/var/lib/kiosk-agent
+STATE=/var/lib/kiosk-agent
+NODE=/usr/bin/node
 SSHD_DROPIN=/etc/ssh/sshd_config.d/00-kiosk-agent.conf
 
 step() { printf '\n==> %s\n' "$*"; }
@@ -25,7 +30,7 @@ die() {
 CHANGED=no
 on_exit() {
   if [ "$1" -ne 0 ] && [ "$CHANGED" = yes ]; then
-    printf '\nSetup did not finish. Fix the problem above, then run install.sh again: it is safe to repeat.\n' >&2
+    printf '\nSetup did not finish. Fix the problem above, then run setup again: it is safe to repeat.\n' >&2
   fi
 }
 trap 'on_exit $?' EXIT
@@ -33,54 +38,114 @@ trap 'on_exit $?' EXIT
 # --- 1. Check first, change nothing -------------------------------------------------------
 
 server_address=""
-if [ "${1:-}" = "--server-address" ]; then server_address="${2:-}"; fi
+start_url=""
+while [ $# -gt 0 ]; do
+  [ $# -ge 2 ] || die "$1 needs a value." "Use: sudo $HERE/setup.sh [--start-url https://...]"
+  case "$1" in
+    --server-address) server_address="$2" ;;
+    --start-url) start_url="$2" ;;
+    *) die "Unknown option $1." "Use: sudo $HERE/setup.sh [--start-url https://...]" ;;
+  esac
+  shift 2
+done
+# Without an SSH session from install.sh, setup was started on the tablet itself.
+local_run=no
+[ -n "$server_address" ] || local_run=yes
+if [ "$local_run" = yes ]; then
+  again="run setup again: sudo $HERE/setup.sh"
+else
+  again="run agent/install.sh again"
+fi
 
 step "Checking this computer. Nothing is changed yet."
 
-[ "$(id -u)" -eq 0 ] || die "setup.sh needs administrator rights." "Run it through agent/install.sh, which uses sudo."
+[ "$(id -u)" -eq 0 ] || die "setup.sh needs administrator rights." "Run: sudo $HERE/setup.sh"
 
 # shellcheck source=/dev/null
 os_id="$(. /etc/os-release && echo "${ID:-}")"
 # shellcheck source=/dev/null
 os_version="$(. /etc/os-release && echo "${VERSION_ID:-}")"
 [ "$os_id" = debian ] && [ "$os_version" = 13 ] ||
-  die "This is not Debian 13 (found: ${os_id:-unknown} ${os_version:-})." "Install Debian 13 and run install.sh again."
+  die "This is not Debian 13 (found: ${os_id:-unknown} ${os_version:-})." "Install Debian 13 and $again"
 
 command -v tailscale >/dev/null 2>&1 ||
-  die "Tailscale is not installed." "Install it (see https://tailscale.com/download/linux), run 'sudo tailscale up', then run install.sh again."
+  die "Tailscale is not installed." "Install it (see https://tailscale.com/download/linux), run 'sudo tailscale up', then $again"
 ts_status="$(tailscale status --json 2>/dev/null)" || ts_status=""
 grep -q '"BackendState": *"Running"' <<<"$ts_status" ||
-  die "Tailscale is not connected." "On the tablet run 'sudo tailscale up', sign in, then run install.sh again."
+  die "Tailscale is not connected." "On the tablet run 'sudo tailscale up', sign in, then $again"
 
 user="${SUDO_USER:-root}"
 home="$(getent passwd "$user" | cut -d: -f6)"
+ts_addresses="$(tailscale ip)"
+ts_ip="$(head -n 1 <<<"$ts_addresses")"
+[ "$user" != kiosk ] ||
+  die "You are logged in as 'kiosk', the user the kiosk runs as, which must not be able to administer the tablet." \
+    "Log in as another user with sudo rights and an SSH key, and $again"
 if [ -z "$home" ] || ! grep -Eqsv '^[[:space:]]*(#|$)' "$home/.ssh/authorized_keys"; then
   die "The user '$user' has no SSH key in ~/.ssh/authorized_keys, and passwords are about to be turned off." \
-    "On your computer run: ssh-copy-id $user@<the tablet's Tailscale address>"
+    "On your computer run: ssh-copy-id $user@$ts_ip (if the tablet has no SSH server yet, first run 'sudo apt install openssh-server' on it). Run setup with sudo from that user's account. Then $again"
 fi
 
-[ -n "$server_address" ] ||
-  die "This was not started over SSH, or the session's address is unknown." "Run agent/install.sh from your computer."
-ts_addresses="$(tailscale ip)"
-grep -Fxq -- "$server_address" <<<"$ts_addresses" ||
-  die "Your SSH session arrived on $server_address, which is not the tablet's Tailscale address. SSH from anywhere else is about to be blocked, which would lock you out." \
-    "Run install.sh again with the Tailscale address: agent/install.sh $user@$(head -n 1 <<<"$ts_addresses")"
+if [ "$local_run" = no ]; then
+  grep -Fxq -- "$server_address" <<<"$ts_addresses" ||
+    die "Your SSH session arrived on $server_address, which is not the tablet's Tailscale address. New SSH connections from anywhere else are about to be blocked, which would lock you out." \
+      "Run install.sh again with the Tailscale address: agent/install.sh $user@$ts_ip"
+fi
 # The firewall rule lets SSH in on the interface called tailscale0, so it has to be that one.
 link="$(ip -o addr show dev tailscale0 2>/dev/null)" || link=""
-grep -Fq -- " $server_address/" <<<"$link" ||
+grep -Fq -- " ${server_address:-$ts_ip}/" <<<"$link" ||
   die "Tailscale's address is not on a network interface called tailscale0, so the SSH rule would lock you out." \
     "Use Tailscale's normal network mode (not userspace networking, and no custom interface name)."
 
-[ "$user" != kiosk ] ||
-  die "You are logged in as 'kiosk', the name this setup uses for the locked-down kiosk account." \
-    "Create another user with sudo rights and an SSH key, and run install.sh as that user."
-if entry="$(getent passwd kiosk)" && [ "$(cut -d: -f6 <<<"$entry")" != "$KIOSK_HOME" ]; then
-  die "A user called 'kiosk' already exists and was not created by this setup." \
-    "Rename or remove that user, then run install.sh again."
+# The kiosk runs as 'kiosk'. That user may already exist; it must not be an administrator.
+kiosk_home=""
+if getent passwd kiosk >/dev/null; then
+  kiosk_home="$(getent passwd kiosk | cut -d: -f6)"
+  [ "$(id -u kiosk)" -ne 0 ] || die "The user 'kiosk' is an administrator (user id 0)." "Remove that user, then $again"
+  kiosk_groups="$(id -nG kiosk)"
+  for group in $kiosk_groups; do
+    case "$group" in
+      sudo | admin | wheel | root)
+        die "The user 'kiosk' is in the '$group' group, so anyone who gets into the kiosk could take over the tablet." \
+          "Run 'sudo deluser kiosk $group', then $again"
+        ;;
+    esac
+  done
+  if command -v sudo >/dev/null 2>&1; then
+    rights="$(sudo -n -l -U kiosk 2>/dev/null)" || rights=""
+    if grep -q 'may run the following' <<<"$rights"; then
+      die "The user 'kiosk' has sudo rights." "Remove its rule from /etc/sudoers or /etc/sudoers.d, then $again"
+    fi
+  fi
+  # Nothing of the user's is deleted; say what could still start something.
+  if [ -d "$kiosk_home/.config/systemd/user" ]; then
+    services="$(find "$kiosk_home/.config/systemd/user" -path '*.wants/*' -printf '%f ' 2>/dev/null)" || services=""
+    [ -z "$services" ] ||
+      warn "The user 'kiosk' has its own services, which will also start with the kiosk: $services. To turn one off: sudo systemctl --user -M kiosk@ disable --now <name>"
+  fi
+  if [ -d "$kiosk_home/.config/autostart" ]; then
+    entries="$(find "$kiosk_home/.config/autostart" -name '*.desktop' -printf '%f ' 2>/dev/null)" || entries=""
+    [ -z "$entries" ] || note "Desktop autostart entries of 'kiosk' are left in place; the kiosk does not run them: $entries"
+  fi
 fi
 
-for file in "$RELEASE/main.js" "$HERE/apply-release.sh" "$HERE/kiosk-agent.service"; do
-  [ -f "$file" ] || die "The copied files are incomplete ($file is missing)." "Run install.sh again."
+# Node: whatever is at the path the service uses is kept, if it is new enough.
+have_node=no
+if [ -x "$NODE" ]; then
+  node_version="$("$NODE" --version)"
+  major="${node_version#v}"
+  [ "${major%%.*}" -ge 20 ] 2>/dev/null ||
+    die "$NODE is version $node_version, and the kiosk needs 20 or later. Setup does not replace software you installed." \
+      "Upgrade or remove that Node.js, then $again"
+  have_node=yes
+  packaged="$(dpkg-query -W -f '${Version}' nodejs 2>/dev/null)" || packaged=""
+  if [[ "$packaged" == *nodesource* ]]; then
+    warn "Node.js $node_version comes from NodeSource. Debian's security updates do not cover it. It is left as it is; to switch to Debian's own, or to keep it updated, is your choice."
+  fi
+fi
+
+for file in "$RELEASE/main.js" "$HERE/apply-release.sh" "$HERE/finish.sh" "$HERE/kiosk-agent.service"; do
+  [ -f "$file" ] || die "The copied files are incomplete ($file is missing)." "Download the release again, then $again"
 done
 
 # The Wi-Fi connection to prepare, if the tablet is online through Wi-Fi.
@@ -103,7 +168,7 @@ if [ -n "$device" ]; then
 fi
 if [ "$is_wifi" = yes ]; then
   not_managed="The Wi-Fi connection on $device is not managed by NetworkManager, so it cannot be prepared to connect at boot."
-  managed_fix="Join the Wi-Fi with NetworkManager (for example with 'sudo nmtui'), remove it from /etc/network/interfaces if it is listed there, then run install.sh again."
+  managed_fix="Join the Wi-Fi with NetworkManager (for example with 'sudo nmtui'), remove it from /etc/network/interfaces if it is listed there, then $again"
   command -v nmcli >/dev/null 2>&1 || die "$not_managed" "$managed_fix"
   state="$(nmcli -t -f DEVICE,STATE device)" || die "NetworkManager is not answering." "$managed_fix"
   grep -Fxq -- "$device:connected" <<<"$state" || die "$not_managed" "$managed_fix"
@@ -116,9 +181,30 @@ if [ "$is_wifi" = yes ]; then
     wpa-psk | sae) wifi_security=$key_mgmt ;;
     *)
       die "This Wi-Fi network uses '$key_mgmt' security (WPA-Enterprise or WEP), which this setup cannot prepare for an unattended start." \
-        "Use an open, WPA2-Personal or WPA3-Personal network, or a network cable, then run install.sh again."
+        "Use an open, WPA2-Personal or WPA3-Personal network, or a network cable, then $again"
       ;;
   esac
+fi
+
+secret() {
+  nmcli --escape no -s -g "802-11-wireless-security.$1" connection show uuid "$wifi_uuid" 2>/dev/null || true
+}
+
+# Anything that would have to be asked is settled before the first change.
+if [ -e "$CONFIG" ]; then
+  [ -z "$start_url" ] || warn "$CONFIG already exists, so --start-url is ignored. Edit startUrl there to change the page."
+elif [ -n "$start_url" ]; then
+  [[ "$start_url" =~ ^[Hh][Tt][Tt][Pp][Ss]?://[^[:space:]/?#]+[^[:space:]]*$ ]] ||
+    die "'$start_url' is not a web address." "Use a full address, such as --start-url https://kiosk-1.example.ts.net/"
+elif [ ! -t 0 ]; then
+  die "The page to show is not known, and there is no terminal to ask at. Nothing was changed." \
+    "Give the address: sudo $HERE/setup.sh --start-url https://kiosk-1.example.ts.net/"
+fi
+if [ -n "$wifi_uuid" ] && [ "$wifi_security" != open ] && [ ! -t 0 ] && [ -z "$(secret psk)" ]; then
+  url_option=""
+  [ -z "$start_url" ] || url_option=" --start-url '$start_url'"
+  die "The saved Wi-Fi password cannot be read, and there is no terminal to ask for it. Nothing was changed." \
+    "Open a terminal on the tablet and run: sudo $HERE/setup.sh$url_option"
 fi
 
 # By their own names: disabling a login screen removes the display-manager alias.
@@ -140,18 +226,25 @@ CHANGED=yes
 step "Installing the software (this can take several minutes)."
 apt_help="Check the message above. 'sudo dpkg --configure -a' repairs an interrupted install; also check /etc/apt/sources.list for a 'cdrom:' line."
 export DEBIAN_FRONTEND=noninteractive
-apt-get -o DPkg::Lock::Timeout=600 update </dev/null || die "The package list could not be downloaded." "$apt_help"
-apt-get -o DPkg::Lock::Timeout=600 install -y \
-  nodejs chromium chromium-sandbox cage unattended-upgrades nftables openssh-server jq \
-  openssl libpam-systemd dbus procps </dev/null ||
+apt-get -o DPkg::Lock::Timeout=600 update || die "The package list could not be downloaded." "$apt_help"
+packages="chromium chromium-sandbox cage unattended-upgrades nftables openssh-server jq openssl libpam-systemd dbus procps curl ca-certificates"
+[ "$have_node" = yes ] || packages="nodejs $packages"
+# --no-upgrade: what is already installed stays at its version.
+# shellcheck disable=SC2086 # A list of names.
+apt-get -o DPkg::Lock::Timeout=600 install -y --no-upgrade $packages </dev/null ||
   die "The software could not be installed." "$apt_help"
+[ -x "$NODE" ] || die "Node.js is not at $NODE after installing." "Check 'dpkg -L nodejs', then $again"
 
 # --- 3. The kiosk user ---------------------------------------------------------------------
 
-step "Creating the locked-down 'kiosk' user."
-getent passwd kiosk >/dev/null ||
-  useradd --system --user-group --home-dir "$KIOSK_HOME" --no-create-home --shell /usr/sbin/nologin kiosk
-install -d -o kiosk -g kiosk -m 0750 "$KIOSK_HOME"
+step "Preparing the unprivileged 'kiosk' user."
+if ! getent passwd kiosk >/dev/null; then
+  useradd --system --user-group --home-dir "$STATE" --no-create-home --shell /usr/sbin/nologin kiosk
+fi
+kiosk_group="$(id -gn kiosk)"
+[ "$kiosk_group" = kiosk ] ||
+  warn "The main group of 'kiosk' is '$kiosk_group'. Everyone in it can read the kiosk's token."
+install -d -o kiosk -g "$kiosk_group" -m 0750 "$STATE"
 
 # --- 4. Config -----------------------------------------------------------------------------
 
@@ -161,21 +254,27 @@ listen="$(tailscale ip -4 | head -n 1)"
 install -d -o root -g root -m 0755 /etc/kiosk-agent
 if [ -e "$CONFIG" ]; then
   jq -e '.token and .startUrl and .listenHost' "$CONFIG" >/dev/null 2>&1 ||
-    die "$CONFIG exists but is not a usable config." "Repair it, or remove it to have a new one made (with a new token), then run install.sh again."
+    die "$CONFIG exists but is not a usable config." "Repair it, or remove it to have a new one made (with a new token), then $again"
   note "Keeping the existing page address and token."
   configured="$(jq -r .listenHost "$CONFIG")"
   [ "$configured" = "$listen" ] ||
     warn "The config listens on $configured, but the tablet's Tailscale address is now $listen. Change listenHost in $CONFIG."
 else
-  url=""
-  while :; do
+  url="$start_url"
+  is_web_address() {
+    "$NODE" -e 'const v = process.argv[1]; process.exit(/^https?:\/\//i.test(v) && URL.canParse(v) ? 0 : 1)' "$1"
+  }
+  if [ -n "$url" ]; then
+    is_web_address "$url" || die "'$url' is not a web address." "Give a full address with --start-url, then $again"
+  fi
+  while [ -z "$url" ]; do
     printf '    Page to show on the screen (starting with http:// or https://): '
     IFS= read -r url ||
-      die "No page address was entered." "Run install.sh again from a terminal and type the address."
-    if node -e 'const v = process.argv[1]; process.exit(/^https?:\/\//i.test(v) && URL.canParse(v) ? 0 : 1)' "$url"; then
-      break
+      die "No page address was entered." "Type the address when asked, or use --start-url."
+    if ! is_web_address "$url"; then
+      note "That is not a web address. Example: https://kiosk-1.example.ts.net/"
+      url=""
     fi
-    note "That is not a web address. Example: https://kiosk-1.example.ts.net/"
   done
   token="$(openssl rand -hex 32)"
   new="$(mktemp /etc/kiosk-agent/config.XXXXXX)"
@@ -183,23 +282,20 @@ else
   printf '%s' "$token" |
     jq -R --arg host "$listen" --arg url "$url" \
       '{listenHost: $host, port: 8090, token: ., startUrl: $url}' >"$new"
-  chown root:kiosk "$new"
+  chown "root:$kiosk_group" "$new"
   chmod 0640 "$new"
   mv "$new" "$CONFIG"
 fi
-chown root:kiosk "$CONFIG"
+chown "root:$kiosk_group" "$CONFIG"
 chmod 0640 "$CONFIG"
 
 # --- 5. Wi-Fi ------------------------------------------------------------------------------
 
 if [ -z "$wifi_uuid" ]; then
   step "Wi-Fi: not needed, the tablet is not online through Wi-Fi."
-  note "If it will use Wi-Fi on the wall, unplug the cable, join the Wi-Fi and run install.sh again."
+  note "If it will use Wi-Fi on the wall, unplug the cable, join the Wi-Fi and $again"
 else
   step "Making the Wi-Fi connect at boot, before anyone logs in. The connection stays up."
-  secret() {
-    nmcli --escape no -s -g "802-11-wireless-security.$1" connection show uuid "$wifi_uuid" 2>/dev/null || true
-  }
   if [ "$wifi_security" != open ]; then
     psk="$(secret psk)"
     flags="$(secret psk-flags)"
@@ -209,11 +305,11 @@ else
         note "The saved Wi-Fi password cannot be read. Type it again; a wrong one leaves the tablet offline after a reboot."
         while :; do
           printf '    Wi-Fi password: '
-          IFS= read -r -s psk || die "No Wi-Fi password was entered." "Run install.sh again from a terminal."
+          IFS= read -r -s psk || die "No Wi-Fi password was entered." "In a terminal, $again"
           printf '\n    Same password again: '
-          IFS= read -r -s again || die "No Wi-Fi password was entered." "Run install.sh again from a terminal."
+          IFS= read -r -s repeat || die "No Wi-Fi password was entered." "In a terminal, $again"
           printf '\n'
-          if [ "$psk" != "$again" ]; then
+          if [ "$psk" != "$repeat" ]; then
             note "The two did not match."
           elif [ "$wifi_security" = wpa-psk ] && { [ "${#psk}" -lt 8 ] || [ "${#psk}" -gt 64 ]; }; then
             note "A WPA2 password has 8 to 63 characters."
@@ -225,12 +321,12 @@ else
       case "$psk" in
         " "* | *" " | *$'\t'*)
           die "The Wi-Fi password starts or ends with a space, or contains a tab, which this setup cannot store safely." \
-            "On the tablet run: sudo nmcli --ask connection edit uuid $wifi_uuid ; set 802-11-wireless-security.psk-flags 0, save, set the password, save, then run install.sh again."
+            "On the tablet run: sudo nmcli --ask connection edit uuid $wifi_uuid ; set 802-11-wireless-security.psk-flags 0, save, set the password, save, then $again"
           ;;
       esac
       # In two steps: nmcli drops a password set in the same edit that makes it system-wide.
       # printf is built into the shell, so the password reaches nmcli without appearing in a command line.
-      save_help="Join the Wi-Fi again with 'sudo nmtui', then run install.sh again."
+      save_help="Join the Wi-Fi again with 'sudo nmtui', then $again"
       nmcli connection modify uuid "$wifi_uuid" 802-11-wireless-security.psk-flags 0 ||
         die "NetworkManager did not save the Wi-Fi password." "$save_help"
       printf 'set 802-11-wireless-security.psk %s\nsave persistent\nquit\n' "$psk" |
@@ -239,7 +335,7 @@ else
       [ "$(secret psk)" = "$psk" ] ||
         die "NetworkManager did not store the Wi-Fi password as typed." "$save_help"
     fi
-    unset psk again
+    unset psk repeat
   fi
   nmcli connection modify uuid "$wifi_uuid" \
     connection.permissions "" \
@@ -253,12 +349,14 @@ fi
 # --- 6. No desktop -------------------------------------------------------------------------
 
 step "Turning off the desktop login screen; the tablet will start straight into the kiosk."
-for manager in gdm3 sddm lightdm; do
-  if systemctl is-enabled --quiet "$manager.service" 2>/dev/null; then
-    systemctl disable "$manager.service"
-  fi
-done
-if systemctl is-enabled --quiet display-manager.service 2>/dev/null; then
+# Remember how things were, once, so that the way back can be printed.
+default_target="$(systemctl get-default)"
+manager="$(readlink /etc/systemd/system/display-manager.service)" || manager=""
+if [ ! -e /etc/kiosk-agent/desktop-before ] && { [ -n "$manager" ] || [ "$default_target" != multi-user.target ]; }; then
+  printf 'default=%s\nmanager=%s\n' "$default_target" "$manager" >/etc/kiosk-agent/desktop-before
+fi
+# The alias link is how Debian's login screens are enabled; gdm3 has nothing else to disable.
+if [ -L /etc/systemd/system/display-manager.service ]; then
   systemctl disable display-manager.service
 fi
 systemctl set-default multi-user.target
@@ -291,7 +389,7 @@ systemctl daemon-reexec
 # --- 9. Automatic updates ------------------------------------------------------------------
 
 step "Scheduling updates: download at 02:00, install security fixes at 03:00."
-cat >/etc/apt/apt.conf.d/20auto-upgrades <<'CONF'
+cat >/etc/apt/apt.conf.d/21kiosk-agent <<'CONF'
 APT::Periodic::Update-Package-Lists "1";
 APT::Periodic::Download-Upgradeable-Packages "1";
 APT::Periodic::Unattended-Upgrade "1";
@@ -329,27 +427,24 @@ restore_sshd() {
 mkdir -p /run/sshd
 if ! sshd -t; then
   restore_sshd
-  die "The SSH server rejected its new settings, so they were removed. SSH is as it was." "Fix the error above in /etc/ssh, then run install.sh again."
+  die "The SSH server rejected its new settings, so they were removed. SSH is as it was." "Fix the error above in /etc/ssh, then $again"
 fi
-effective="$(sshd -T -C "user=$user,host=localhost,addr=$server_address")"
+effective="$(sshd -T -C "user=$user,host=localhost,addr=${server_address:-$ts_ip}")"
 if ! grep -qx 'passwordauthentication no' <<<"$effective" || ! grep -qx 'pubkeyauthentication yes' <<<"$effective"; then
   restore_sshd
   die "Another SSH setting overrides 'keys only', so the new settings were removed. SSH is as it was." \
-    "Look for PasswordAuthentication or PubkeyAuthentication in /etc/ssh/sshd_config, then run install.sh again."
+    "Look for PasswordAuthentication or PubkeyAuthentication in /etc/ssh/sshd_config, then $again"
 fi
 systemctl try-reload-or-restart ssh.service
 if ! systemctl is-enabled --quiet ssh.socket 2>/dev/null; then systemctl enable ssh.service; fi
 ports="$(awk '$1 == "port" && $2 != 22 { print $2 }' <<<"$effective")"
 [ -z "$ports" ] || warn "SSH also listens on port $(tr '\n' ' ' <<<"$ports"); only port 22 is blocked outside Tailscale."
 
-step "Blocking SSH (port 22) except through Tailscale."
+step "Preparing the rule that lets new SSH (port 22) connections in only through Tailscale."
 install -o root -g root -m 0644 "$HERE/kiosk-firewall.nft" /etc/kiosk-agent/firewall.nft
 nft -c -f /etc/kiosk-agent/firewall.nft ||
   die "The firewall rule was rejected, so it was not applied." "Report the error above."
 install -o root -g root -m 0644 "$HERE/kiosk-firewall.service" /etc/systemd/system/kiosk-firewall.service
-systemctl daemon-reload
-systemctl enable kiosk-firewall.service
-systemctl restart kiosk-firewall.service
 
 # --- 11. Tailscale key expiry --------------------------------------------------------------
 
@@ -372,36 +467,26 @@ install -o root -g root -m 0644 "$HERE/kiosk-agent.service" "$HERE/kiosk-nightly
 systemctl daemon-reload
 systemctl enable kiosk-agent.service kiosk-nightly.timer
 systemctl restart kiosk-nightly.timer
-# The kiosk takes over the first screen. Text logins stay on Ctrl+Alt+F2 to F6.
-systemctl mask getty@tty1.service
-systemctl stop getty@tty1.service
-if [ -n "$desktop" ]; then
-  note "Closing the desktop. The tablet's screen switches to the kiosk now."
-  for unit in $desktop; do
-    systemctl stop "$unit" || warn "The desktop could not be closed; reboot the tablet after this."
-  done
+install -o root -g root -m 0755 "$HERE/finish.sh" "$LIB/"
+install -o root -g root -m 0755 "$HERE/kiosk-agent-update.sh" /usr/local/sbin/kiosk-agent-update
+# A copy of its own: the folder setup was started from may go away with the caller's session.
+rm -rf "$LIB/staging"
+cp -R "$RELEASE" "$LIB/staging"
+
+step "Switching to the kiosk."
+note "The tablet's screen now changes to the kiosk, and a session on the tablet's desktop ends with it."
+note "An SSH session that is already open stays; new ones must come through Tailscale."
+note "Setup carries on by itself even if this session ends. Read the result with:"
+note "    cat /var/log/kiosk-agent-setup-result"
+# A unit of its own, with nothing tied to this session.
+status=0
+systemd-run --wait --collect --quiet --unit=kiosk-setup-finish \
+  "$LIB/finish.sh" "$user" "$local_run" "$desktop" || status=$?
+echo
+cat /var/log/kiosk-agent-setup-result 2>/dev/null || true
+[ "$status" -eq 0 ] ||
+  die "Setup did not finish (see above)." "Look at: sudo journalctl -u kiosk-setup-finish . Then $again"
+# Not into logs or transcripts: only a person at a terminal sees the token.
+if [ -t 1 ]; then
+  printf '\n    Token:    %s\n' "$(jq -r .token "$CONFIG")"
 fi
-chvt 1 2>/dev/null || true
-
-step "Starting the kiosk."
-# Run by systemd, so that a switch or rollback finishes even if your connection drops.
-systemd-run --wait --pipe --collect --quiet --unit=kiosk-apply-release \
-  "$LIB/apply-release.sh" "$RELEASE" ||
-  die "The kiosk did not start properly (see above)." \
-    "Look at: sudo journalctl -u kiosk-agent -n 50 . The token is in $CONFIG. Then run install.sh again."
-
-port="$(jq -r '.port // 8090' "$CONFIG")"
-cat <<DONE
-
-Setup is complete. In the dashboard, add a device with:
-
-    Type:     Kiosk Agent
-    Address:  $(jq -r .listenHost "$CONFIG")
-    Port:     $port
-    Token:    $(jq -r .token "$CONFIG")
-    Leave "Use HTTPS" unchecked.
-
-Now reboot the tablet once while you are standing next to it, and check that the page
-comes back by itself:  sudo reboot
-For a text login on the tablet itself, press Ctrl+Alt+F2 (Ctrl+Alt+F1 returns to the kiosk).
-DONE
