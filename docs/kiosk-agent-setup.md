@@ -219,7 +219,7 @@ Choose **Add device** and fill in:
 | Name | anything, such as `Kitchen Surface` |
 | App | **Kiosk Agent (Linux)** |
 | Host | `100.64.0.10` |
-| Port | **8090** (change it; the form starts with 8081) |
+| Port | **8090** (filled in when you choose the app) |
 | Use HTTPS | **leave unchecked** (Tailscale already encrypts the connection) |
 | Token | from `sudo jq -r .token /etc/kiosk-agent/config.json` |
 

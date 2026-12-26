@@ -135,6 +135,16 @@ describe("HTTP basics (AUTH_MODE=none on loopback)", () => {
     expect(((await stub.json()) as Json).problems.join()).toMatch(/planned but not implemented/);
   });
 
+  it("gives the device form each app's usual port and token hint", async () => {
+    const { call } = server();
+    const html = await (await call("/devices/new")).text();
+    expect(html).toMatch(/<option value="kiosker"[^>]* data-port="8081"/);
+    expect(html).toMatch(
+      /<option value="kiosk-agent"[^>]* data-port="8090" data-token-label="Agent token/,
+    );
+    expect(html).toContain('<span id="token-label">');
+  });
+
   it("tests a connection before saving and reports 401/403/OK", async () => {
     const { call, csrfFrom } = server();
     const good = await startMock({ token: "t1" });

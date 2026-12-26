@@ -1,5 +1,5 @@
 // Small progressive enhancements. Everything works without this file except
-// relative times, toast auto-dismiss and friendly error toasts.
+// relative times, toast auto-dismiss, friendly error toasts and the device form's hints.
 (() => {
   const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
   function rel(iso) {
@@ -45,8 +45,24 @@
     }, ms);
   }
 
+  // Each app has its own usual port and name for its token. A port typed by hand is kept.
+  function followApp(form) {
+    const app = form.elements.namedItem("provider");
+    const port = form.elements.namedItem("port");
+    const label = document.getElementById("token-label");
+    let usual = app.selectedOptions[0]?.dataset.port;
+    app.addEventListener("change", () => {
+      const { port: next, tokenLabel } = app.selectedOptions[0].dataset;
+      if (port.value === "" || port.value === usual) port.value = next;
+      usual = next;
+      if (label) label.textContent = tokenLabel;
+    });
+  }
+
   document.addEventListener("DOMContentLoaded", () => {
     updateTimes();
+    const deviceForm = document.getElementById("device-form");
+    if (deviceForm) followApp(deviceForm);
     setInterval(updateTimes, 15000);
 
     document.addEventListener("submit", (e) => {

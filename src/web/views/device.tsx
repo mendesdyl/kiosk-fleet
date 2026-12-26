@@ -456,7 +456,13 @@ export function DeviceFormPage(props: {
           App
           <select name="provider">
             {props.providers.map((p) => (
-              <option value={p.id} selected={p.id === values.provider} disabled={!p.implemented}>
+              <option
+                value={p.id}
+                selected={p.id === values.provider}
+                disabled={!p.implemented}
+                data-port={String(p.defaultPort)}
+                data-token-label={p.tokenLabel}
+              >
                 {p.displayName} ({p.platform}){p.implemented ? "" : " — planned"}
               </option>
             ))}
@@ -522,7 +528,7 @@ export function DeviceFormPage(props: {
           </label>
         </div>
         <label>
-          {provider?.tokenLabel ?? "API token"}
+          <span id="token-label">{provider?.tokenLabel ?? "API token"}</span>
           <input
             type="password"
             name="token"
