@@ -14,6 +14,8 @@ User=kiosk
 PAMName=kiosk-agent
 WorkingDirectory=/var/lib/kiosk-agent
 Environment=XDG_SESSION_TYPE=wayland
+# Only invisible mouse pointers: a tablet that reports a mouse would show one all the time.
+Environment=XCURSOR_PATH=/opt/kiosk-agent/current/tablet/pointers
 # -s keeps Ctrl+Alt+F2 working, for a text login to repair the tablet.
 ExecStart=/usr/bin/cage -d -s -- /usr/bin/node /opt/kiosk-agent/current/main.js
 # The login session moves Cage and everything it starts out of this service, so stopping the

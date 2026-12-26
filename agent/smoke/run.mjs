@@ -20,6 +20,7 @@ const YELLOW = [255, 255, 0];
 const MAGENTA = [255, 0, 255];
 const CYAN = [0, 255, 255];
 const GREY = [64, 64, 64];
+const TEAL = [0, 128, 128];
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -38,6 +39,13 @@ const PAGE_BODIES = {
   // The request to /did-open tells the test that window.open has been called.
   "/opener": page(CYAN, '<script>window.open("/popped");fetch("/did-open")</script>'),
   "/popped": page(GREY),
+  // Chromium has a different pointer for each of these thirds.
+  "/pointers": page(
+    TEAL,
+    ["text", "pointer", "default"]
+      .map((cursor) => `<div style="height:33.33vh;cursor:${cursor}"></div>`)
+      .join(""),
+  ),
 };
 const requests = {};
 const hits = (path) => requests[path] ?? 0;
@@ -99,6 +107,15 @@ async function screenshot() {
 
 // What Cage is putting on the display, which a tab in front of the kiosk page would change.
 const screen = () => run("grim", ["-t", "ppm", "-"]);
+
+// The same with the mouse pointer drawn in, if there is one.
+const screenWithPointer = () => run("grim", ["-c", "-t", "ppm", "-"]);
+
+/** The page's colour everywhere: a mouse pointer would cover some of it. */
+async function expectNoPointer(colour) {
+  const found = share(await screenWithPointer(), colour);
+  if (found < 1) throw new Error(`something covers ${((1 - found) * 100).toFixed(3)}% of the page`);
+}
 
 async function expectColour(source, colour) {
   const found = share(await source(), colour);
@@ -164,6 +181,9 @@ async function virtualPointer() {
   };
   const LEFT = 0x110;
   return {
+    async moveTo(x, y) {
+      await act(1, x, y, 100, 100);
+    },
     async tapCentre() {
       await act(1, 1, 1, 2, 2); // to (1, 1) on a 2 by 2 grid
       await act(2, LEFT, 1);
@@ -217,6 +237,15 @@ async function killBrowser() {
   }, 30_000);
 }
 
+/** What the service on the tablet sets, for the agent's place in this container. */
+function serviceEnvironment() {
+  const unit = readFileSync("/agent/tablet/kiosk-agent.service", "utf8");
+  const settings = [...unit.matchAll(/^Environment=([A-Z_]+)=(\S+)$/gm)];
+  return Object.fromEntries(
+    settings.map(([, name, value]) => [name, value.replace("/opt/kiosk-agent/current", "/agent")]),
+  );
+}
+
 let current = "start-up";
 let agent;
 let cageOutput = "";
@@ -257,7 +286,7 @@ async function main() {
   );
   // Cage exits with its child's status, and exec makes that child the agent itself.
   agent = spawn("cage", ["--", "sh", "-c", `exec node /agent/main.js >${AGENT_LOG} 2>&1`], {
-    env: { ...process.env, KIOSK_AGENT_CONFIG: "/tmp/config.json" },
+    env: { ...process.env, ...serviceEnvironment(), KIOSK_AGENT_CONFIG: "/tmp/config.json" },
     stdio: ["ignore", "pipe", "pipe"],
   });
   const exited = new Promise((resolve) =>
@@ -308,12 +337,29 @@ async function main() {
     await until(() => expectShown(YELLOW));
   });
 
-  await check("6. status returns to up after Chromium is killed", async () => {
+  // The Surface always reports a mouse, so a pointer would sit in the middle of the page.
+  await check("6. no mouse pointer is drawn, over text, a link or the plain page", async () => {
+    await command({ type: "loadUrl", url: `${PAGES}/pointers` });
+    await until(() => expectShown(TEAL));
+    const pointer = await virtualPointer();
+    for (const [x, y] of [
+      [50, 10],
+      [50, 50],
+      [50, 90],
+    ]) {
+      await pointer.moveTo(x, y);
+      await pointer.moveTo(x + 1, y);
+      await sleep(500);
+      await expectNoPointer(TEAL);
+    }
+  });
+
+  await check("7. status returns to up after Chromium is killed", async () => {
     await killBrowser();
     await until(() => expectShown(RED));
   });
 
-  await check("7. a 502 at a #fragment address recovers on the retry", async () => {
+  await check("8. a 502 at a #fragment address recovers on the retry", async () => {
     const began = Date.now();
     await command({ type: "loadUrl", url: `${PAGES}/flaky#section` });
     await until(() => expectShown(GREY));
@@ -323,7 +369,7 @@ async function main() {
     assert(hits("/flaky") === 2, `the page was requested ${hits("/flaky")} times, expected 2`);
   });
 
-  await check("8. window.open without a tap leaves the page on screen", async () => {
+  await check("9. window.open without a tap leaves the page on screen", async () => {
     await command({ type: "loadUrl", url: `${PAGES}/opener` });
     await until(async () => {
       assert(hits("/did-open"), "the page has not called window.open");
@@ -338,7 +384,7 @@ async function main() {
     assert(!hits("/popped"), "the blocked window's address was loaded");
   });
 
-  await check("9. a blackout survives a kill, and SIGTERM ends the agent", async () => {
+  await check("10. a blackout survives a kill, and SIGTERM ends the agent", async () => {
     await command({ type: "blackout", on: true, background: "#00FF00", expireSeconds: 300 });
     await until(() => expectShown(GREEN), 1500);
     await killBrowser();
