@@ -64,6 +64,7 @@ For example, to test notifications: set "Down after" to 1 minute and an ntfy top
 | `pnpm run scenario` | Run a mock scenario |
 | `pnpm test` | Vitest (unit, integration, provider contract) |
 | `pnpm run lint` / `pnpm run typecheck` | Biome / `tsc --noEmit` |
+| `pnpm run smoke:agent` | Run the Linux kiosk agent with real Chromium (needs Docker) |
 | `pnpm run build` / `pnpm start` | Compile to `dist/` and run |
 | `pnpm run hash-password` | Generate `ADMIN_PASSWORD_HASH` |
 | `pnpm run db:generate` | Generate a migration after a schema change |
@@ -73,6 +74,8 @@ Run what CI runs before opening a pull request:
 ```bash
 pnpm run lint && pnpm run typecheck && pnpm test && pnpm run build
 ```
+
+If you changed `agent/`, also run `pnpm run smoke:agent`. CI runs it on every pull request.
 
 ## Schema changes
 

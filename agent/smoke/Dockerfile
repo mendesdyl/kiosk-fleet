@@ -3,8 +3,10 @@
 # Run with --privileged (tests only) so Chromium can set up its sandbox.
 FROM debian:trixie
 
+# grim and djpeg serve the test only: see the screen, and decode a screenshot.
 RUN apt-get update \
   && apt-get install -y --no-install-recommends nodejs chromium chromium-sandbox cage dbus \
+    grim libjpeg-turbo-progs \
   && rm -rf /var/lib/apt/lists/*
 
 RUN useradd --create-home --shell /bin/bash kiosk \
