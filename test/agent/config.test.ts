@@ -35,12 +35,30 @@ describe("parseConfig", () => {
     expect(() => parseConfig(raw)).toThrow(/object/);
   });
 
-  it.each(["", "0.0.0.0", "::", "[::]", "0", "0:0:0:0:0:0:0:0", "::0", "kiosk-1", undefined])(
-    "rejects listenHost %j",
+  it.each([
+    "",
+    "0.0.0.0",
+    "::",
+    "[::]",
+    "0",
+    "0:0:0:0:0:0:0:0",
+    "::0",
+    "::ffff:0.0.0.0",
+    "::ffff:0:0",
+    "::%lo0",
+    "0::%1",
+    "kiosk-1",
+    undefined,
+  ])("rejects listenHost %j", (listenHost) => {
+    const msg = messageOf(() => parseConfig({ ...base, listenHost }));
+    expect(msg).toContain("listenHost");
+    expect(msg).not.toContain(token);
+  });
+
+  it.each(["100.64.0.10", "fd7a:115c:a1e0::1", "127.0.0.1", "::1"])(
+    "accepts listenHost %j",
     (listenHost) => {
-      const msg = messageOf(() => parseConfig({ ...base, listenHost }));
-      expect(msg).toContain("listenHost");
-      expect(msg).not.toContain(token);
+      expect(parseConfig({ ...base, listenHost }).listenHost).toBe(listenHost);
     },
   );
 

@@ -67,6 +67,19 @@ describe("CdpClient", () => {
     ]);
   });
 
+  it("still tells the other listeners when one throws", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { client, input } = setup();
+    const heard: string[] = [];
+    client.on(() => {
+      throw new Error("listener bug");
+    });
+    client.on((e) => heard.push(e.method));
+    input.write('{"method":"A.event"}\0');
+    await tick();
+    expect(heard).toEqual(["A.event"]);
+  });
+
   it("rejects with the message of a DevTools error", async () => {
     const { client, reply } = setup();
     const result = client.send("Page.navigate");

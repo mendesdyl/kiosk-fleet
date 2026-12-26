@@ -19,6 +19,10 @@ interface Pending {
   timer: NodeJS.Timeout;
 }
 
+// The name only: a message or error text could carry page data.
+const logIgnored = (err: unknown): void =>
+  console.error("Ignored a browser message:", err instanceof Error ? err.name : "unknown");
+
 /** DevTools protocol over Chromium's --remote-debugging-pipe: JSON messages ended by NUL. */
 export class CdpClient {
   private readonly pending = new Map<number, Pending>();
@@ -105,10 +109,16 @@ export class CdpClient {
         else call.resolve(result);
       } else if (typeof method === "string") {
         const event = { method, params, ...(sessionId === undefined ? {} : { sessionId }) };
-        for (const listener of this.listeners) listener(event);
+        for (const listener of this.listeners) {
+          try {
+            listener(event);
+          } catch (err) {
+            logIgnored(err);
+          }
+        }
       }
     } catch (err) {
-      console.error("Ignored a browser message:", err instanceof Error ? err.name : "unknown");
+      logIgnored(err);
     }
   }
 }

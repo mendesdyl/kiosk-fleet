@@ -25,7 +25,7 @@ export function parseConfig(raw: unknown): AgentConfig {
   } = raw as Record<string, unknown>;
 
   // Only an address literal: names and shorthand such as "0" can resolve to every interface.
-  if (typeof listenHost !== "string" || isIP(listenHost) === 0 || /^[0:.]+$/.test(listenHost)) {
+  if (typeof listenHost !== "string" || !isSpecificAddress(listenHost)) {
     throw new Error("listenHost must be one specific IP address, not a wildcard");
   }
   if (typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65535) {
@@ -44,6 +44,15 @@ export function parseConfig(raw: unknown): AgentConfig {
     throw new Error("profileDir must be a path");
   }
   return { listenHost, port, token, startUrl, chromiumPath, profileDir };
+}
+
+// IPv6 has many spellings of "every interface", so compare the canonical form.
+function isSpecificAddress(host: string): boolean {
+  // A zone ("%lo0") hides a wildcard from the URL parser, and a tailnet address needs none.
+  const family = host.includes("%") ? 0 : isIP(host);
+  if (family === 4) return host !== "0.0.0.0";
+  if (family !== 6) return false;
+  return !["[::]", "[::ffff:0:0]"].includes(new URL(`http://[${host}]`).hostname);
 }
 
 export function loadConfig(path: string): AgentConfig {
