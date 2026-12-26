@@ -31,6 +31,7 @@ No suitable remote-control app was found for it, so this adds two pieces:
 - The tablet recovers unattended from a reboot, a browser crash or a network outage.
 - Someone new to Linux can set it up by following the guide.
 - After setup, routine updates need no visit to the tablet.
+- A tablet installs and updates the agent from the project's GitHub releases, with no checkout on it.
 - A dead dashboard or agent never leaves the screen dark indefinitely.
 
 ## Non-goals
@@ -38,7 +39,7 @@ No suitable remote-control app was found for it, so this adds two pieces:
 - Windows or Surface RT support.
 - An on-screen keyboard.
 - True screen-off, brightness control or a screensaver.
-- An update button in the dashboard. Updates are automatic or run from your computer.
+- An update button in the dashboard. Updates are automatic, or one command run on the tablet or from your computer.
 - Remote upgrades to a new major Debian version.
 - Resisting someone with physical access and a keyboard.
 
@@ -49,6 +50,12 @@ No suitable remote-control app was found for it, so this adds two pieces:
 | **A. Own agent and provider (chosen)** | Accurate status and errors, screenshots, an API we control | We maintain a small program |
 | B. Agent imitates Kiosker's API | No dashboard changes | Appears as an iPad running Kiosker, gives wrong troubleshooting advice, no screenshots |
 | C. Existing kiosk browser, such as K\|Browser | Less code on the tablet | Blackout, expiry and battery support unconfirmed; still needs a provider |
+| D. playdash | Closest ready-made option | Runs in Docker; turns off Chromium's sandbox; no blackout, screenshot or battery documented |
+| E. balena browser block | Maintained browser container | Built for balenaOS; no authentication, blackout or battery documented |
+| F. TouchKio | Ready-made kiosk app | Controlled over MQTT only; needs a desktop |
+| G. OpenKiosk | Runs on Debian 13 | Its own web management; no documented API |
+
+D to G were checked on 2026-12-25. None fits without giving up a requirement.
 
 **Why Debian rather than Windows 10:** regular Windows 10 security updates ended in October 2025. Debian 13 packages everything the agent needs: Node.js 20, Chromium and Cage (a program that shows one app full screen). The linux-surface project lists touch, Wi-Fi, battery status and buttons as working on this model.
 
@@ -61,7 +68,7 @@ Dashboard ── HTTP over Tailscale, with token ──> Agent (Node.js)
                                                  Chromium, full screen in Cage
 ```
 
-systemd starts Cage at boot, Cage starts the agent, and the agent starts Chromium. All run as an unprivileged `kiosk` user.
+systemd starts Cage at boot, Cage starts the agent, and the agent starts Chromium. All run as an unprivileged `kiosk` user. An existing `kiosk` user is reused, with its files left in place, provided it has no administrator rights; setup stops otherwise.
 
 The agent controls Chromium through `--remote-debugging-pipe`, so no browser debugging port is opened. Chromium gets its own profile directory and keeps its sandbox on.
 
@@ -104,19 +111,19 @@ Navigation commands sent during a blackout apply to the page underneath and do n
 
 ## Setup, step by step
 
-`docs/kiosk-agent-setup.md` will walk through this with the exact clicks and commands, what you should see, and what to do if it differs.
+`docs/kiosk-agent-setup.md` walks through this with the exact clicks and commands, what you should see, and what to do if it differs. A tablet that already runs Debian 13 starts at step 5.
 
 You need a USB stick (8 GB or larger), the charger and a keyboard. The Surface Pro has one USB port, so a USB keyboard also needs a hub; a Type or Touch Cover avoids that.
 
-1. **Back up** anything you want from the tablet.
+1. **Back up** anything you want from the tablet, and check the battery is not swollen.
 2. **Make the USB stick** on your computer with the Debian live image.
 3. **Try Debian without installing.** Start the Surface from the stick and check Wi-Fi, touch and battery. You can still stop here with Windows untouched.
 4. **Install Debian.** This is the point of no return for Windows.
-5. **Join Tailscale**, tag the tablet, and confirm its key does not expire. An expired key would cut off remote access.
-6. **Run the installer.** It asks for the page address, sets everything up, and prints the address and token.
+5. **Prepare Debian:** join Tailscale, tag the tablet, disable its key expiry (an expired key would cut off remote access), turn on the SSH server, set up key login, and have the page address ready.
+6. **Run setup** on the tablet from the latest GitHub release (`tablet/setup.sh`). The second path is `agent/install.sh` from your computer.
 7. **Add it to the dashboard** and run the checks under Testing.
 
-From step 6 onward, the work can be done from your computer over SSH.
+Setup checks everything before it changes anything. The desktop stays the one that starts at boot until the kiosk has proven to work. The token is printed only to a terminal.
 
 ## Remote updates
 
@@ -124,12 +131,14 @@ From step 6 onward, the work can be done from your computer over SSH.
 |---|---|
 | Debian and Chromium security fixes | Installed automatically each night |
 | Tailscale | Its built-in automatic updates |
-| The agent | One command on your computer, `agent/update.sh <tablet>`, over SSH |
+| The agent | `sudo kiosk-agent-update` on the tablet (latest GitHub release), or `agent/update.sh <tablet>` from your computer |
+| The tablet's system files | Run `tablet/setup.sh` again |
 | The page address and other settings | Edit the config over SSH, then restart the service |
 
-- The kiosk restarts at 04:00 local time to load browser updates. The tablet reboots then only when an update requires it. The page is briefly unavailable.
+- Releases carry `kiosk-agent.tar.gz` and its SHA-256 checksum, built by CI from a version tag. The tablet refuses a download that does not match. It compares version numbers only, so an agent change reaches it after a version bump.
+- The kiosk restarts at 04:00 local time to load browser updates. The tablet reboots then only when an update requires it. The page is briefly unavailable, and during a blackout it shows until the dashboard restores the cover.
 - An agent update keeps the previous version. If the new one does not report healthy within 60 seconds, the script switches back.
-- SSH accepts keys only, no passwords, and is reachable only through Tailscale. The access rules must allow your computer to reach port 22 on the tablet.
+- SSH accepts keys only, no passwords, and new connections are accepted only through Tailscale. The access rules must allow your computer to reach port 22 on the tablet.
 
 ## Agent API
 
@@ -179,7 +188,7 @@ There are no database, scheduler or authentication changes. The "Add device" for
 
 - `agent/` in this repository, in TypeScript, with its own build config.
 - No runtime npm dependencies, so installing means copying the built files and using Debian's Node.js 20.
-- `agent/install.sh` installs packages, creates the user, config and service, and disables sleep, and sets up automatic updates, the watchdog and SSH. Running it again keeps the existing config and token.
+- `agent/tablet/setup.sh` installs packages, creates the user (or reuses `kiosk`), config and service, disables sleep, and sets up automatic updates, the watchdog and SSH. `agent/install.sh` copies the agent over and runs it. Running either again keeps the existing config and token.
 - The Docker image continues to contain only the dashboard.
 
 ## Testing
