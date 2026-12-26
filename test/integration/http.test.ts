@@ -46,7 +46,9 @@ describe("HTTP basics (AUTH_MODE=none on loopback)", () => {
     expect(home.status).toBe(200);
     expect(home.headers.get("content-security-policy")).toContain("script-src 'self'");
     expect(home.headers.get("x-frame-options")).toBe("DENY");
-    expect(await home.text()).toContain("No devices yet");
+    const html = await home.text();
+    expect(html).toMatch(/^<!doctype html><html lang="en">/);
+    expect(html).toContain("No devices yet");
     expect((await call("/healthz")).status).toBe(200);
     expect((await call("/static/app.css")).status).toBe(200);
     expect((await call("/static/htmx.min.js")).status).toBe(200);

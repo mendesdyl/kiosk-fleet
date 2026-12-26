@@ -1,3 +1,4 @@
+import { raw } from "hono/html";
 import type { Child } from "hono/jsx";
 import type { User } from "../../auth/types.js";
 import type { FeatureFlags } from "../../config/env.js";
@@ -46,6 +47,16 @@ export function Head({ title }: { title: string }) {
   );
 }
 
+/** A whole page. Without the doctype, browsers use their old quirks-mode layout. */
+function Page({ children }: { children: Child }) {
+  return (
+    <>
+      {raw("<!doctype html>")}
+      <html lang="en">{children}</html>
+    </>
+  );
+}
+
 export function Layout(props: { v: ViewCtx; title: string; active?: string; children: Child }) {
   const { v } = props;
   const nav: { href: string; label: string; show: boolean }[] = [
@@ -55,7 +66,7 @@ export function Layout(props: { v: ViewCtx; title: string; active?: string; chil
     { href: "/settings", label: "Settings", show: v.isAdmin },
   ];
   return (
-    <html lang="en">
+    <Page>
       <Head title={props.title} />
       <body hx-headers={JSON.stringify({ "X-CSRF-Token": v.csrf })} data-csrf={v.csrf}>
         <header class="topbar">
@@ -98,18 +109,18 @@ export function Layout(props: { v: ViewCtx; title: string; active?: string; chil
         </main>
         <div id="toasts" aria-live="polite"></div>
       </body>
-    </html>
+    </Page>
   );
 }
 
 export function Bare(props: { title: string; children: Child }) {
   return (
-    <html lang="en">
+    <Page>
       <Head title={props.title} />
       <body>
         <main class="narrow">{props.children}</main>
       </body>
-    </html>
+    </Page>
   );
 }
 
