@@ -19,7 +19,9 @@ die() {
 }
 
 [ "$(id -u)" -eq 0 ] || die "This needs administrator rights." "Run: sudo kiosk-agent-update"
-[ -x "$APPLY" ] || die "This computer has not been set up as a kiosk." "Run tablet/setup.sh from the release first."
+# Enabled only once setup has seen the kiosk work; before that, updating would take the screen.
+{ [ -x "$APPLY" ] && systemctl is-enabled --quiet kiosk-agent.service; } ||
+  die "This computer has not been set up as a kiosk." "Run tablet/setup.sh from the release first."
 
 work="$(mktemp -d /tmp/kiosk-update.XXXXXXXX)"
 trap 'rm -rf "$work"' EXIT

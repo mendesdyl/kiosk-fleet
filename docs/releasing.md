@@ -17,7 +17,7 @@ kiosk-fleet uses semantic versions (`MAJOR.MINOR.PATCH`), starting at `v0.1.0`. 
    - runs lint, typecheck, tests, build and the gitleaks scan,
    - builds `linux/amd64` and `linux/arm64` images and pushes `ghcr.io/mendesdyl/kiosk-fleet:0.1.1` and `:latest`,
    - creates a GitHub release with generated notes (or uses the existing one), and attaches the
-     kiosk agent: `kiosk-agent.tar.gz` and `kiosk-agent.tar.gz.sha256`. The release job fails if
+     kiosk agent: `kiosk-agent.tar.gz` and `kiosk-agent.tar.gz.sha256`. Nothing is published if
      the tag and the version in `package.json` differ.
 
 Every push to `main` also publishes `:main` and `:sha-<short>`. These are moving builds for testing, not releases.

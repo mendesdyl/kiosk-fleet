@@ -144,7 +144,7 @@ if [ -x "$NODE" ]; then
   fi
 fi
 
-for file in "$RELEASE/main.js" "$HERE/apply-release.sh" "$HERE/finish.sh" "$HERE/kiosk-agent.service"; do
+for file in "$RELEASE/main.js" "$HERE/apply-release.sh" "$HERE/finish.sh" "$HERE/way-back.sh" "$HERE/kiosk-agent.service"; do
   [ -f "$file" ] || die "The copied files are incomplete ($file is missing)." "Download the release again, then $again"
 done
 
@@ -200,7 +200,24 @@ elif [ ! -t 0 ]; then
   die "The page to show is not known, and there is no terminal to ask at. Nothing was changed." \
     "Give the address: sudo $HERE/setup.sh --start-url https://kiosk-1.example.ts.net/"
 fi
-if [ -n "$wifi_uuid" ] && [ "$wifi_security" != open ] && [ ! -t 0 ] && [ -z "$(secret psk)" ]; then
+# Spaces at either end, and tabs, do not survive the way the password is stored below.
+unstorable() {
+  case "$1" in
+    " "* | *" " | *$'\t'*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+saved_psk=""
+if [ -n "$wifi_uuid" ] && [ "$wifi_security" != open ]; then
+  saved_psk="$(secret psk)"
+  saved_flags="$(secret psk-flags)"
+  # With psk-flags 0 it is already stored system-wide and is not written again.
+  if [ "${saved_flags%% *}" != 0 ] && unstorable "$saved_psk"; then
+    die "The saved Wi-Fi password starts or ends with a space, or contains a tab, which this setup cannot store system-wide. Nothing was changed." \
+      "On the tablet run: sudo nmcli --ask connection edit uuid $wifi_uuid ; set 802-11-wireless-security.psk-flags 0, save, set the password, save, then $again"
+  fi
+fi
+if [ -n "$wifi_uuid" ] && [ "$wifi_security" != open ] && [ ! -t 0 ] && [ -z "$saved_psk" ]; then
   url_option=""
   [ -z "$start_url" ] || url_option=" --start-url '$start_url'"
   die "The saved Wi-Fi password cannot be read, and there is no terminal to ask for it. Nothing was changed." \
@@ -313,17 +330,13 @@ else
             note "The two did not match."
           elif [ "$wifi_security" = wpa-psk ] && { [ "${#psk}" -lt 8 ] || [ "${#psk}" -gt 64 ]; }; then
             note "A WPA2 password has 8 to 63 characters."
+          elif unstorable "$psk"; then
+            note "A password that starts or ends with a space, or contains a tab, cannot be stored here."
           elif [ -n "$psk" ]; then
             break
           fi
         done
       fi
-      case "$psk" in
-        " "* | *" " | *$'\t'*)
-          die "The Wi-Fi password starts or ends with a space, or contains a tab, which this setup cannot store safely." \
-            "On the tablet run: sudo nmcli --ask connection edit uuid $wifi_uuid ; set 802-11-wireless-security.psk-flags 0, save, set the password, save, then $again"
-          ;;
-      esac
       # In two steps: nmcli drops a password set in the same edit that makes it system-wide.
       # printf is built into the shell, so the password reaches nmcli without appearing in a command line.
       save_help="Join the Wi-Fi again with 'sudo nmtui', then $again"
@@ -346,22 +359,7 @@ else
   note "Done. Wi-Fi power saving turns off at the next reboot."
 fi
 
-# --- 6. No desktop -------------------------------------------------------------------------
-
-step "Turning off the desktop login screen; the tablet will start straight into the kiosk."
-# Remember how things were, once, so that the way back can be printed.
-default_target="$(systemctl get-default)"
-manager="$(readlink /etc/systemd/system/display-manager.service)" || manager=""
-if [ ! -e /etc/kiosk-agent/desktop-before ] && { [ -n "$manager" ] || [ "$default_target" != multi-user.target ]; }; then
-  printf 'default=%s\nmanager=%s\n' "$default_target" "$manager" >/etc/kiosk-agent/desktop-before
-fi
-# The alias link is how Debian's login screens are enabled; gdm3 has nothing else to disable.
-if [ -L /etc/systemd/system/display-manager.service ]; then
-  systemctl disable display-manager.service
-fi
-systemctl set-default multi-user.target
-
-# --- 7. Never sleep ------------------------------------------------------------------------
+# --- 6. Never sleep ------------------------------------------------------------------------
 
 step "Turning off sleep, and ignoring the lid and a short press of the power button."
 systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target
@@ -377,7 +375,7 @@ HandleLidSwitchDocked=ignore
 CONF
 systemctl reload systemd-logind.service || warn "The power button setting applies after the next reboot."
 
-# --- 8. Watchdog ---------------------------------------------------------------------------
+# --- 7. Watchdog ---------------------------------------------------------------------------
 
 step "Setting up the watchdog, which restarts the tablet if it freezes."
 install -d -m 0755 /etc/systemd/system.conf.d
@@ -386,7 +384,7 @@ systemctl daemon-reexec
 [ -e /dev/watchdog ] ||
   warn "This computer has no watchdog timer (/dev/watchdog is missing), so a frozen tablet will not restart itself."
 
-# --- 9. Automatic updates ------------------------------------------------------------------
+# --- 8. Automatic updates ------------------------------------------------------------------
 
 step "Scheduling updates: download at 02:00, install security fixes at 03:00."
 cat >/etc/apt/apt.conf.d/21kiosk-agent <<'CONF'
@@ -407,7 +405,7 @@ systemctl restart apt-daily.timer apt-daily-upgrade.timer
 tailscale set --auto-update ||
   warn "Tailscale's automatic updates could not be turned on. Turn them on in the Tailscale admin console."
 
-# --- 10. SSH: keys only, and only through Tailscale ----------------------------------------
+# --- 9. SSH: keys only, and only through Tailscale ----------------------------------------
 
 step "Turning off SSH passwords."
 install -d -m 0755 /etc/ssh/sshd_config.d
@@ -429,7 +427,10 @@ if ! sshd -t; then
   restore_sshd
   die "The SSH server rejected its new settings, so they were removed. SSH is as it was." "Fix the error above in /etc/ssh, then $again"
 fi
-effective="$(sshd -T -C "user=$user,host=localhost,addr=${server_address:-$ts_ip}")"
+if ! effective="$(sshd -T -C "user=$user,host=localhost,addr=${server_address:-$ts_ip}")"; then
+  restore_sshd
+  die "The SSH server could not report its settings, so the new ones were removed. SSH is as it was." "Fix the error above in /etc/ssh, then $again"
+fi
 if ! grep -qx 'passwordauthentication no' <<<"$effective" || ! grep -qx 'pubkeyauthentication yes' <<<"$effective"; then
   restore_sshd
   die "Another SSH setting overrides 'keys only', so the new settings were removed. SSH is as it was." \
@@ -446,17 +447,18 @@ nft -c -f /etc/kiosk-agent/firewall.nft ||
   die "The firewall rule was rejected, so it was not applied." "Report the error above."
 install -o root -g root -m 0644 "$HERE/kiosk-firewall.service" /etc/systemd/system/kiosk-firewall.service
 
-# --- 11. Tailscale key expiry --------------------------------------------------------------
+# --- 10. Tailscale key expiry --------------------------------------------------------------
 
 step "Checking the Tailscale key."
-expiry="$(tailscale status --json | jq -r '.Self.KeyExpiry // empty')"
-if [ -n "$expiry" ]; then
+if ! expiry="$(tailscale status --json | jq -r '.Self.KeyExpiry // empty')"; then
+  warn "Could not check when the Tailscale key expires. In the Tailscale admin console, make sure key expiry is disabled for this tablet."
+elif [ -n "$expiry" ]; then
   warn "This tablet's Tailscale key expires on $expiry. After that it drops off the network and cannot be reached. In the Tailscale admin console, open Machines, find the tablet and choose 'Disable key expiry'."
 else
   note "The key does not expire."
 fi
 
-# --- 12. Services and the agent ------------------------------------------------------------
+# --- 11. Services and the agent ------------------------------------------------------------
 
 step "Installing the kiosk services."
 install -d -o root -g root -m 0755 "$LIB" /opt/kiosk-agent /opt/kiosk-agent/releases
@@ -465,19 +467,29 @@ install -o root -g root -m 0644 "$HERE/kiosk-agent.pam" /etc/pam.d/kiosk-agent
 install -o root -g root -m 0644 "$HERE/kiosk-agent.service" "$HERE/kiosk-nightly.service" \
   "$HERE/kiosk-nightly.timer" /etc/systemd/system/
 systemctl daemon-reload
-systemctl enable kiosk-agent.service kiosk-nightly.timer
-systemctl restart kiosk-nightly.timer
-install -o root -g root -m 0755 "$HERE/finish.sh" "$LIB/"
+install -o root -g root -m 0755 "$HERE/finish.sh" "$HERE/way-back.sh" "$LIB/"
 install -o root -g root -m 0755 "$HERE/kiosk-agent-update.sh" /usr/local/sbin/kiosk-agent-update
 # A copy of its own: the folder setup was started from may go away with the caller's session.
 rm -rf "$LIB/staging"
 cp -R "$RELEASE" "$LIB/staging"
+
+# How things are now, for the way back. Once the kiosk has worked, the record is kept as it is.
+if ! systemctl is-enabled --quiet kiosk-agent.service 2>/dev/null; then
+  default_target="$(systemctl get-default)"
+  manager="$(readlink /etc/systemd/system/display-manager.service)" || manager=""
+  rm -f /etc/kiosk-agent/desktop-before
+  if [ -n "$manager" ] || [ "$default_target" != multi-user.target ]; then
+    printf 'default=%s\nmanager=%s\n' "$default_target" "$manager" >/etc/kiosk-agent/desktop-before
+  fi
+fi
 
 step "Switching to the kiosk."
 note "The tablet's screen now changes to the kiosk, and a session on the tablet's desktop ends with it."
 note "An SSH session that is already open stays; new ones must come through Tailscale."
 note "Setup carries on by itself even if this session ends. Read the result with:"
 note "    cat /var/log/kiosk-agent-setup-result"
+note "The desktop stays the one that starts at boot until the kiosk has proven to work."
+"$LIB/way-back.sh" || warn "The way back to the desktop could not be shown."
 # A unit of its own, with nothing tied to this session.
 status=0
 systemd-run --wait --collect --quiet --unit=kiosk-setup-finish \

@@ -13,7 +13,7 @@ check_target "$target" agent/update.sh
 APPLY=/usr/local/lib/kiosk-agent/apply-release.sh
 
 echo "==> Checking the tablet."
-ssh -n -o ConnectTimeout=15 "$target" "test -x $APPLY" ||
+ssh -n -o ConnectTimeout=15 "$target" "test -x $APPLY && systemctl is-enabled --quiet kiosk-agent.service" ||
   die "Could not reach $target, or it has not been set up as a kiosk. Nothing was changed." \
     "Check the address; for a new tablet run agent/install.sh $target."
 

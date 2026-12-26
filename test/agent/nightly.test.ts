@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -40,6 +40,7 @@ echo "$*" >> "${dir}/actions"`,
             ...process.env,
             PATH: `${dir}:${process.env.PATH}`,
             REBOOT_FLAG: flag,
+            KIOSK_ROOT: dir,
             WAIT_LIMIT: "2",
             POLL: "1",
           },
@@ -77,5 +78,25 @@ echo "$*" >> "${dir}/actions"`,
     ["dpkg still holds its lock", { locked: "true" }],
   ])("gives up and does not reboot when %s", async (_name, busy) => {
     expect(await run({ ...busy, reboot: true })).toEqual({ code: 1, actions: "" });
+  });
+
+  // Takes apply-release.sh's lock, as an update in progress does.
+  async function holdLock(seconds: number) {
+    const holder = spawn("flock", [join(dir, ".lock"), "sh", "-c", `echo held; sleep ${seconds}`]);
+    await new Promise((resolve) => holder.stdout.once("data", resolve));
+    return holder;
+  }
+
+  it("does not restart or reboot while an update holds the lock", async () => {
+    const holder = await holdLock(10);
+
+    expect(await run({ reboot: true })).toEqual({ code: 1, actions: "" });
+    holder.kill();
+  });
+
+  it("acts once the update has finished", async () => {
+    await holdLock(1);
+
+    expect(await run({})).toEqual({ code: 0, actions: "restart kiosk-agent.service" });
   });
 });
