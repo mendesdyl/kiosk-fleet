@@ -536,6 +536,56 @@ describe("health check", () => {
     expect(chromium.current.killed).toBe(false);
   });
 
+  // Seen on a tablet: Chromium answers everything, but nothing new reaches the screen.
+  const freezePicture = () => {
+    chromium.handlers["Page.captureScreenshot"] = () => NEVER;
+  };
+
+  it("restarts after three checks in a row find the picture frozen", async () => {
+    const process = await started();
+    freezePicture();
+    await advance(30_000);
+    await advance(30_000);
+    await advance(30_000);
+    expect(process.killed).toBe(false);
+    await advance(3000);
+    expect(process.killed).toBe(true);
+    expect(logs).toContain("Stopping Chromium: the picture is frozen");
+    delete chromium.handlers["Page.captureScreenshot"];
+    await advance(1000);
+    expect(chromium.processes).toHaveLength(2);
+    expect(driver.up).toBe(true);
+  });
+
+  it("starts counting again after one good picture", async () => {
+    const process = await started();
+    freezePicture();
+    await advance(30_000);
+    await oneCheck();
+    delete chromium.handlers["Page.captureScreenshot"];
+    await advance(30_000);
+    freezePicture();
+    await oneCheck();
+    await oneCheck();
+    expect(process.killed).toBe(false);
+  });
+
+  it("checks the picture of the blackout while one is on", async () => {
+    const process = await started();
+    await driver.showCover("x");
+    await advance(30_000);
+    const pictures = process.sent("Page.captureScreenshot");
+    expect(pictures.map((c) => c.sessionId)).toEqual(["session-tab-1"]);
+  });
+
+  it("does not take a page held by a dialog for a frozen one", async () => {
+    const process = await started();
+    await onKiosk("Page.javascriptDialogOpening", { type: "alert" });
+    freezePicture();
+    for (let i = 0; i < 5; i++) await advance(30_000);
+    expect(process.killed).toBe(false);
+  });
+
   it("leaves no timer behind on stop", async () => {
     await started();
     await driver.stop();

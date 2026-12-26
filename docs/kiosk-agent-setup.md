@@ -266,6 +266,8 @@ sudo reboot                              # restart the tablet
 
 ### The screen is blank or wrong
 
+If the picture freezes, the kiosk notices and restarts the browser by itself within about two minutes. The log then says `the picture is frozen`.
+
 1. In the dashboard, check whether a blackout is on. Turn it off.
 2. Run `systemctl status kiosk-agent`. It should say `active (running)`. Then restart the kiosk, and read the log.
 3. Restart the tablet. If SSH does not answer, hold the power button until it turns off, then press it again. A short press does nothing on purpose.

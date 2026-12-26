@@ -271,7 +271,7 @@ function fail(err) {
   process.exit(1);
 }
 
-setTimeout(() => fail(new Error("the whole run took more than 150 s")), 150_000).unref();
+setTimeout(() => fail(new Error("the whole run took more than 300 s")), 300_000).unref();
 
 async function main() {
   await new Promise((resolve) => pages.listen(8000, "127.0.0.1", resolve));
@@ -384,7 +384,23 @@ async function main() {
     assert(!hits("/popped"), "the blocked window's address was loaded");
   });
 
-  await check("10. a blackout survives a kill, and SIGTERM ends the agent", async () => {
+  await check("10. a frozen picture restarts Chromium", async () => {
+    const old = browserPid();
+    // Chromium still answers, but nothing it draws is taken any more.
+    process.kill(agent.pid, "SIGSTOP");
+    try {
+      await until(() => {
+        const log = readFileSync(AGENT_LOG, "utf8");
+        assert(log.includes("Stopping Chromium: the picture is frozen"), "it was not noticed");
+      }, 125_000);
+    } finally {
+      process.kill(agent.pid, "SIGCONT");
+    }
+    await until(() => expectShown(RED), 30_000);
+    assert(browserPid() !== old, "Chromium was not started again");
+  });
+
+  await check("11. a blackout survives a kill, and SIGTERM ends the agent", async () => {
     await command({ type: "blackout", on: true, background: "#00FF00", expireSeconds: 300 });
     await until(() => expectShown(GREEN), 1500);
     await killBrowser();
