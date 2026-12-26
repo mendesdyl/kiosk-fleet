@@ -41,7 +41,7 @@
     "better-sqlite3": "^13.2.0",
     "croner": "^11.0.1",
     "drizzle-orm": "^0.45.4",
-    "hono": "^4.13.23",
+    "hono": "^4.13.26",
     "htmx-ext-sse": "^2.2.4",
     "htmx.org": "^2.0.11",
     "luxon": "^3.7.2",
