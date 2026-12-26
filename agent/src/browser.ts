@@ -98,9 +98,15 @@ export function launchChromium(
 
 const NAVIGATION_WAIT_MS = 250;
 const RETRY_MS = 30_000;
-// A tab's address stays empty until its server answers; one that reports another kind will not.
-const POPUP_PENDING_MS = 60_000;
+// The page usually announces a new tab's address. A tab opened by a frame inside it does not, and
+// its address stays empty until its server answers. One that reports another kind never will.
+const POPUP_PENDING_MS = 30_000;
 const POPUP_EMPTY_MS = 10_000;
+// An announcement and its tab arrive together; one left over must not claim a later tab.
+const OPEN_MATCH_MS = 5000;
+const CHECK_MS = 30_000;
+const CHECK_FAILURES = 3;
+const CRASH_LOOP_MS = 30_000;
 const HEALTHY_MS = 60_000;
 const STOP_MS = 5000;
 const PAGE_ATTEMPTS = 10;
@@ -128,6 +134,7 @@ interface Frame {
 
 // The fields used from the events listened to.
 interface EventParams {
+  url: string;
   targetInfo: TargetInfo;
   targetId: string;
   sessionId: string;
@@ -136,6 +143,15 @@ interface EventParams {
   loaderId: string;
   type: string;
   response: { status: number; url: string };
+}
+
+interface Popup {
+  timer: NodeJS.Timeout;
+  loaded: boolean;
+  blank: boolean;
+  /** Opened by the kiosk page, so its announcement is expected. */
+  fromPage: boolean;
+  announced: boolean;
 }
 
 /** Everything belonging to one Chromium process, so nothing carries over to the next. */
@@ -151,7 +167,11 @@ interface Run {
   session?: string;
   cover?: { targetId: string; session: string };
   coverQueue: Promise<unknown>;
-  popups: Map<string, { timer: NodeJS.Timeout; loaded: boolean; blank: boolean }>;
+  popups: Map<string, Popup>;
+  /** Announced tabs that have not appeared yet; no address means one not to load. */
+  opens: { url?: string; at: number }[];
+  health?: NodeJS.Timeout;
+  crashedAt?: number;
   retry?: NodeJS.Timeout;
   failedLoader?: string;
   dialogOpen: boolean;
@@ -288,6 +308,7 @@ export class ChromiumDriver implements BrowserDriver {
       target: "",
       coverQueue: Promise.resolve(),
       popups: new Map(),
+      opens: [],
       dialogOpen: false,
     };
     this.run = run;
@@ -312,6 +333,7 @@ export class ChromiumDriver implements BrowserDriver {
     await this.send(run, "Inspector.enable", {}, run.session);
     if (run.dead) return;
     run.upAt = Date.now();
+    this.watch(run);
     this.go(run, "Page.navigate", { url: this.startUrl }).catch((err) =>
       this.log(`The start page was not opened: ${reason(err)}`),
     );
@@ -322,6 +344,21 @@ export class ChromiumDriver implements BrowserDriver {
         this.log(`A start-up listener failed: ${reason(err)}`);
       }
     }
+  }
+
+  // A frozen browser keeps its process and pipe, so only silence shows it.
+  private watch(run: Run): void {
+    let failures = 0;
+    run.health = setInterval(() => {
+      this.send(run, "Browser.getVersion").then(
+        () => {
+          failures = 0;
+        },
+        () => {
+          if (++failures === CHECK_FAILURES) this.abandon(run, "it stopped answering");
+        },
+      );
+    }, CHECK_MS);
   }
 
   // A browser that has just started may not answer, or have its page, straight away.
@@ -355,6 +392,7 @@ export class ChromiumDriver implements BrowserDriver {
     if (run !== this.run || run.dead) return;
     run.dead = true;
     clearTimeout(run.retry);
+    clearInterval(run.health);
     for (const { timer } of run.popups.values()) clearTimeout(timer);
     if (why && this.running) this.log(`Stopping Chromium: ${why}`);
     run.cdp.close();
@@ -483,6 +521,9 @@ export class ChromiumDriver implements BrowserDriver {
       if (targetId === run.cover?.targetId) run.cover = undefined;
       clearTimeout(run.popups.get(targetId)?.timer);
       run.popups.delete(targetId);
+    } else if (method === "Target.targetCrashed") {
+      // The kiosk page's own crash also arrives on its session, and is handled there.
+      if (params.targetId === run.cover?.targetId) this.abandon(run, "the cover crashed");
     } else if (method === "Target.detachedFromTarget") {
       if (params.sessionId === run.session) this.abandon(run, "the kiosk page was detached");
     } else if (run.session && sessionId === run.session) {
@@ -492,11 +533,9 @@ export class ChromiumDriver implements BrowserDriver {
 
   private pageEvent(run: Run, method: string, params: EventParams): void {
     if (method === "Inspector.targetCrashed") {
-      this.log("The page crashed; reloading");
-      run.dialogOpen = false;
-      this.send(run, "Page.reload", {}, run.session).catch((err) =>
-        this.abandon(run, `the crashed page could not be reloaded: ${reason(err)}`),
-      );
+      this.pageCrashed(run);
+    } else if (method === "Page.windowOpen") {
+      this.announced(run, params.url);
     } else if (method === "Page.javascriptDialogOpening") {
       // Leaving the page is always allowed; any other dialog waits for the next navigation.
       if (params.type !== "beforeunload") run.dialogOpen = true;
@@ -522,13 +561,42 @@ export class ChromiumDriver implements BrowserDriver {
     }
   }
 
+  // A page that crashes as it loads would otherwise reload in a tight loop.
+  private pageCrashed(run: Run): void {
+    run.dialogOpen = false;
+    const now = Date.now();
+    const again = run.crashedAt !== undefined && now - run.crashedAt < CRASH_LOOP_MS;
+    run.crashedAt = now;
+    if (!again) {
+      this.log("The page crashed; reloading");
+      this.reloadCrashed(run);
+      return;
+    }
+    this.log(`The page crashed again; reloading in ${RETRY_MS / 1000} s`);
+    this.scheduleRetry(run, () => {
+      // Counted from here, so the next crash of the same loop waits too.
+      run.crashedAt = Date.now();
+      this.reloadCrashed(run);
+    });
+  }
+
+  private reloadCrashed(run: Run): void {
+    this.send(run, "Page.reload", {}, run.session).catch((err) =>
+      this.abandon(run, `the crashed page could not be reloaded: ${reason(err)}`),
+    );
+  }
+
   private retryLater(run: Run, url: string, why: string): void {
     if (run.dead || !isWebUrl(url)) return;
     if (!run.retry) this.log(`The page failed to load (${why}); retrying in ${RETRY_MS / 1000} s`);
-    clearTimeout(run.retry);
-    run.retry = setTimeout(() => {
+    this.scheduleRetry(run, () => {
       this.go(run, "Page.navigate", { url }).catch((err) => this.retryLater(run, url, reason(err)));
-    }, RETRY_MS);
+    });
+  }
+
+  private scheduleRetry(run: Run, retry: () => void): void {
+    clearTimeout(run.retry);
+    run.retry = setTimeout(retry, RETRY_MS);
   }
 
   private cancelRetry(run: Run): void {
@@ -537,6 +605,20 @@ export class ChromiumDriver implements BrowserDriver {
   }
 
   // A link or window.open makes a tab nobody can close, so its address moves to the kiosk page.
+  private announced(run: Run, address: string): void {
+    if (run.upAt === undefined) return;
+    const url = isWebUrl(address) ? address : undefined;
+    const tab = [...run.popups].find(([, p]) => p.fromPage && !p.announced);
+    if (!tab) run.opens.push({ url, at: Date.now() });
+    else {
+      const [targetId, popup] = tab;
+      popup.announced = true;
+      if (popup.loaded || !url) return;
+      this.takeOver(run, targetId, popup);
+    }
+    if (url) this.openHere(run, url);
+  }
+
   private popup(run: Run, info: TargetInfo): void {
     const { targetId, type, url, openerId } = info;
     // Our own cover has no opener.
@@ -546,21 +628,36 @@ export class ChromiumDriver implements BrowserDriver {
       // A new tab takes the front, which must not lift a blackout.
       if (run.cover) this.bringToFront(run, run.cover.targetId);
       const timer = setTimeout(() => this.closePopup(run, targetId), POPUP_PENDING_MS);
-      popup = { timer, loaded: false, blank: false };
+      const fromPage = openerId === run.target;
+      popup = { timer, fromPage, loaded: false, blank: false, announced: false };
       run.popups.set(targetId, popup);
+      run.opens = run.opens.filter(({ at }) => Date.now() - at < OPEN_MATCH_MS);
+      const open = fromPage ? run.opens.shift() : undefined;
+      popup.announced = open !== undefined;
+      // Already being loaded in the kiosk page, so the tab is only in the way.
+      if (open?.url) this.takeOver(run, targetId, popup);
     }
-    if (!popup.loaded && !popup.blank && url !== "" && !isWebUrl(url)) {
+    if (popup.loaded || run.upAt === undefined) return;
+    if (isWebUrl(url)) {
+      this.openHere(run, url);
+      this.takeOver(run, targetId, popup);
+    } else if (url !== "" && !popup.blank) {
       popup.blank = true;
       clearTimeout(popup.timer);
       popup.timer = setTimeout(() => this.closePopup(run, targetId), POPUP_EMPTY_MS);
     }
-    // The address arrives in a later event, once the server has answered.
-    if (popup.loaded || run.upAt === undefined || !isWebUrl(url)) return;
-    popup.loaded = true;
-    clearTimeout(popup.timer);
+  }
+
+  private openHere(run: Run, url: string): void {
     this.go(run, "Page.navigate", { url }).catch((err) =>
       this.log(`A new tab's page was not opened: ${reason(err)}`),
     );
+  }
+
+  /** Closes a tab whose address the kiosk page has. */
+  private takeOver(run: Run, targetId: string, popup: Popup): void {
+    popup.loaded = true;
+    clearTimeout(popup.timer);
     this.closePopup(run, targetId);
   }
 

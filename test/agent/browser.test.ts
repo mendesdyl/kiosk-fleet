@@ -8,6 +8,8 @@ import { FakeChromium, NEVER } from "./fake-chromium.js";
 const START = "http://kiosk-1.example.ts.net/start";
 const OTHER = "http://kiosk-1.example.ts.net/other";
 
+const FAKED = ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] as const;
+
 /** Lets the pipe streams deliver; timers stay under the test's control. */
 const settle = async () => {
   for (let i = 0; i < 40; i++) await new Promise((resolve) => setImmediate(resolve));
@@ -25,7 +27,7 @@ let logs: string[];
 let ups: number;
 
 beforeEach(() => {
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  vi.useFakeTimers({ toFake: [...FAKED] });
   chromium = new FakeChromium();
   logs = [];
   ups = 0;
@@ -350,6 +352,125 @@ describe("page failures", () => {
   });
 });
 
+describe("health check", () => {
+  const checks = () => chromium.current.sent("Browser.getVersion").length;
+  const freeze = () => {
+    chromium.handlers["Browser.getVersion"] = () => NEVER;
+  };
+  /** One check and the time its answer is allowed. */
+  const oneCheck = async () => {
+    await advance(27_000);
+    await advance(3000);
+  };
+
+  it("never restarts a browser that answers", async () => {
+    const process = await started();
+    for (let i = 0; i < 20; i++) await advance(30_000);
+    expect(checks()).toBe(20);
+    expect(process.killed).toBe(false);
+  });
+
+  it("restarts after three checks in a row go unanswered", async () => {
+    const process = await started();
+    freeze();
+    await advance(30_000);
+    await advance(30_000);
+    await advance(30_000);
+    expect(process.killed).toBe(false);
+    await advance(3000);
+    expect(process.killed).toBe(true);
+    delete chromium.handlers["Browser.getVersion"];
+    await advance(1000);
+    expect(chromium.processes).toHaveLength(2);
+  });
+
+  it("starts counting again after one answer", async () => {
+    const process = await started();
+    freeze();
+    await advance(30_000);
+    await oneCheck();
+    delete chromium.handlers["Browser.getVersion"];
+    await advance(30_000);
+    freeze();
+    await oneCheck();
+    await oneCheck();
+    expect(process.killed).toBe(false);
+  });
+
+  it("stops checking a process that is gone, and checks the new one afresh", async () => {
+    const first = await started();
+    freeze();
+    await advance(30_000);
+    await oneCheck();
+    first.exit();
+    await advance(1000);
+    await advance(30_000);
+    await oneCheck();
+    expect(first.sent("Browser.getVersion")).toHaveLength(2);
+    expect(chromium.current.killed).toBe(false);
+  });
+
+  it("leaves no timer behind on stop", async () => {
+    await started();
+    await driver.stop();
+    await settle();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe("crashes", () => {
+  const crash = async () => {
+    await onKiosk("Inspector.targetCrashed", {});
+    await event("Target.targetCrashed", { targetId: "kiosk" });
+  };
+  const reloads = () => chromium.current.sent("Page.reload").length;
+
+  it("reloads at once, then waits 30 seconds while the page keeps crashing", async () => {
+    await started();
+    await crash();
+    expect(reloads()).toBe(1);
+    await advance(1000);
+    await crash();
+    await advance(29_999);
+    expect(reloads()).toBe(1);
+    await advance(1);
+    expect(reloads()).toBe(2);
+    await advance(1000);
+    await crash();
+    await advance(29_000);
+    expect(reloads()).toBe(2);
+    await advance(1000);
+    expect(reloads()).toBe(3);
+    expect(chromium.processes).toHaveLength(1);
+  });
+
+  it("reloads at once when the last crash was long ago", async () => {
+    await started();
+    await crash();
+    await advance(30_000);
+    await crash();
+    expect(reloads()).toBe(2);
+  });
+
+  it("drops the delayed reload on a navigation command", async () => {
+    await started();
+    await crash();
+    await crash();
+    await driver.navigate(OTHER);
+    await advance(30_000);
+    expect(reloads()).toBe(1);
+  });
+
+  it("restarts Chromium when the cover crashes", async () => {
+    const process = await started();
+    await driver.showCover("x");
+    await event("Target.targetCrashed", { targetId: "tab-1" });
+    expect(process.killed).toBe(true);
+    await advance(1000);
+    expect(chromium.processes).toHaveLength(2);
+  });
+});
+
 describe("popups", () => {
   it("loads a new tab's address in the kiosk page, then closes it", async () => {
     const process = await started();
@@ -381,7 +502,7 @@ describe("popups", () => {
   it("waits for a slow server before giving up on a tab", async () => {
     const process = await started();
     await popup("Created", "");
-    await advance(45_000);
+    await advance(29_999);
     expect(process.sent("Target.closeTarget")).toEqual([]);
     await popup("InfoChanged", OTHER);
     expect(urls()).toEqual([START, OTHER]);
@@ -390,8 +511,78 @@ describe("popups", () => {
   it("closes a tab that never reports an address", async () => {
     const process = await started();
     await popup("Created", "");
-    await advance(60_000);
+    await advance(30_000);
     expect(process.sent("Target.closeTarget")).toHaveLength(1);
+  });
+
+  const windowOpen = (url: string) => onKiosk("Page.windowOpen", { url });
+  const closed = () => chromium.current.sent("Target.closeTarget").map((c) => c.params.targetId);
+
+  it("loads the announced address at once and closes the tab as soon as it appears", async () => {
+    await started();
+    await windowOpen(OTHER);
+    expect(urls()).toEqual([START, OTHER]);
+    await popup("Created", "");
+    expect(closed()).toEqual(["pop"]);
+    await popup("InfoChanged", OTHER);
+    expect(urls()).toEqual([START, OTHER]);
+    expect(closed()).toEqual(["pop"]);
+  });
+
+  it("does the same when the tab appears before the announcement", async () => {
+    await started();
+    await popup("Created", "");
+    await windowOpen(OTHER);
+    await popup("InfoChanged", OTHER);
+    expect(urls()).toEqual([START, OTHER]);
+    expect(closed()).toEqual(["pop"]);
+  });
+
+  it("does not navigate again for an announcement that follows the tab's address", async () => {
+    await started();
+    await popup("Created", OTHER);
+    await windowOpen(OTHER);
+    expect(urls()).toEqual([START, OTHER]);
+  });
+
+  it("pairs each of two tabs with its own announcement", async () => {
+    await started();
+    await windowOpen(OTHER);
+    await windowOpen(START);
+    await popup("Created", "", "one");
+    await popup("Created", "", "two");
+    expect(urls()).toEqual([START, OTHER, START]);
+    expect(closed()).toEqual(["one", "two"]);
+  });
+
+  it("leaves a tab announced without an address to report one itself", async () => {
+    await started();
+    await windowOpen("about:blank");
+    await popup("Created", "");
+    expect(closed()).toEqual([]);
+    await popup("InfoChanged", OTHER);
+    expect(urls()).toEqual([START, OTHER]);
+  });
+
+  it("forgets an announcement no tab followed", async () => {
+    await started();
+    await windowOpen(OTHER);
+    await advance(5000);
+    await popup("Created", "");
+    expect(closed()).toEqual([]);
+  });
+
+  it("keeps the cover in front of an announced tab", async () => {
+    const process = await started();
+    await driver.showCover("x");
+    await windowOpen(OTHER);
+    const before = process.calls.length;
+    await popup("Created", "");
+    expect(process.calls.slice(before).map((c) => [c.method, c.params.targetId])).toEqual([
+      ["Target.activateTarget", "tab-1"],
+      ["Target.closeTarget", "pop"],
+      ["Target.activateTarget", "tab-1"],
+    ]);
   });
 
   it("keeps the cover in front", async () => {
@@ -596,7 +787,7 @@ describe("launchChromium", () => {
     const process = launchChromium({ chromiumPath: "/nonexistent/chromium", profileDir })();
     await new Promise<void>((resolve) => process.onExit(resolve));
     expect(readdirSync(profileDir)).toEqual([]);
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    vi.useFakeTimers({ toFake: [...FAKED] });
     process.kill();
   });
 });
