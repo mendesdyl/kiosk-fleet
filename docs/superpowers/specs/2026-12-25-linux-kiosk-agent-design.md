@@ -149,6 +149,8 @@ The command body is the dashboard's existing `Action` shape, for example `{"type
 | 401 | Missing or wrong token | `unauthorized` |
 | 404 | Unknown path | `protocol` |
 | 422 | Valid action the agent does not support | `unsupported` |
+| 500 | Unexpected error in the agent | `device_error` |
+| 502 | The browser is running but did not carry out a command or screenshot | `device_error` |
 | 503 | Browser is not running | `device_error` |
 
 `/v1/status` still answers 200 when the browser is down, with `browser: "down"`. The provider turns this into a warning, so the device stays online with the problem shown.

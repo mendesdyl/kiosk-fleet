@@ -2,7 +2,7 @@
 
 **An open-source UI to manage kiosks.** kiosk-fleet is a self-hosted web dashboard (Node 22, Hono, htmx, SQLite via Drizzle, server-rendered JSX) that polls the HTTP remote-control APIs of kiosk apps, shows live per-device status over Server-Sent Events, and sends commands to one device, a group or all devices. Schedules are enforced server-side as desired state: blackout windows are reconciled every minute, and one-off actions are retried with backoff while a device is away. It sends notifications (ntfy and a generic webhook, configured on the Settings page) and supports OIDC, reverse-proxy, single-password or no auth, with admin and viewer roles.
 
-- **Supported today:** [Kiosker](https://kiosker.io) on iOS / iPadOS (API v1.2).
+- **Supported today:** [Kiosker](https://kiosker.io) on iOS / iPadOS (API v1.2), and Linux tablets running the Kiosk Agent in [`agent/`](agent).
 - **Stubbed:** Fully Kiosk Browser and FreeKiosk on Android (see [docs/adding-a-provider.md](docs/adding-a-provider.md)).
 - **Not affiliated** with Kiosker, Fully Kiosk Browser, FreeKiosk or their authors. Names are used only to say which apps this tool talks to.
 
@@ -30,7 +30,7 @@ docker compose up -d
 
 To use the published image instead of building, point the Compose service at `ghcr.io/mendesdyl/kiosk-fleet:latest`, or pin a version such as `ghcr.io/mendesdyl/kiosk-fleet:0.1.0` (see [docs/releasing.md](docs/releasing.md)).
 
-Open the dashboard through your reverse proxy (Compose binds it to `127.0.0.1:3000`). Add a device from the UI with its host, port (Kiosker: 8081) and API token. See [docs/kiosker-setup.md](docs/kiosker-setup.md) for preparing each iPad and [docs/network-isolation.md](docs/network-isolation.md) for keeping old devices isolated on Tailscale.
+Open the dashboard through your reverse proxy (Compose binds it to `127.0.0.1:3000`). Add a device from the UI with its app, host, port (Kiosker: 8081, Kiosk Agent: 8090) and token. See [docs/kiosker-setup.md](docs/kiosker-setup.md) for preparing each iPad and [docs/network-isolation.md](docs/network-isolation.md) for keeping old devices isolated on Tailscale.
 
 The container runs as a non-root user, works with a read-only root filesystem, has a healthcheck, and keeps everything in one SQLite file on the `/data` volume. It does not include Tailscale: run it on a host that is already on your tailnet.
 

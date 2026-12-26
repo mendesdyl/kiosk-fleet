@@ -60,8 +60,13 @@ describe("capability model", () => {
   });
 
   it("registers planned providers as not implemented", async () => {
-    expect(listProviders().map((p) => p.id)).toEqual(["kiosker", "fully-kiosk", "freekiosk"]);
-    expect(implementedProviders().map((p) => p.id)).toEqual(["kiosker"]);
+    expect(listProviders().map((p) => p.id)).toEqual([
+      "kiosker",
+      "kiosk-agent",
+      "fully-kiosk",
+      "freekiosk",
+    ]);
+    expect(implementedProviders().map((p) => p.id)).toEqual(["kiosker", "kiosk-agent"]);
     for (const id of ["fully-kiosk", "freekiosk"]) {
       const p = getProvider(id);
       expect(p?.implemented).toBe(false);
