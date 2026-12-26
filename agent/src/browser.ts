@@ -60,6 +60,8 @@ export function launchChromium(
         "--hide-crash-restore-bubble",
         "--disable-session-crashed-bubble",
         "--password-store=basic",
+        // A sideways swipe would go back, first of all to the empty page Chromium starts on.
+        "--overscroll-history-navigation=0",
         "about:blank",
       ],
       // Chromium reads commands on fd 3 and writes on fd 4. Its stderr can contain addresses.
