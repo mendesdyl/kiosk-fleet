@@ -146,6 +146,8 @@ sha256sum -c kiosk-agent.tar.gz.sha256 && tar -xzf kiosk-agent.tar.gz
 sudo kiosk-agent/tablet/setup.sh --start-url https://kiosk-1.example.ts.net/
 ```
 
+If the page address contains a password or key, leave out `--start-url` and type the address when setup asks: `sudo` records its command lines in the tablet's log.
+
 `sha256sum` should print `kiosk-agent.tar.gz: OK`. If `wget` reports "404", there is no release with the agent yet (the first is 0.2.0). If `wget` saved a `.1` copy, delete the folder and start again.
 
 **What you see:**
@@ -207,6 +209,8 @@ agent/install.sh alex@100.64.0.10
 It builds the agent, copies it over and runs the same setup, asking you for the page address and the tablet password. Use the Tailscale address.
 
 ## 7. Add it to the dashboard
+
+The dashboard itself must be version 0.2.0 or later: update it first if **Kiosk Agent** is not in its list of apps.
 
 Choose **Add device** and fill in:
 

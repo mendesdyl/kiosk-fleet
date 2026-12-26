@@ -20,6 +20,8 @@ kiosk-fleet uses semantic versions (`MAJOR.MINOR.PATCH`), starting at `v0.1.0`. 
      kiosk agent: `kiosk-agent.tar.gz` and `kiosk-agent.tar.gz.sha256`. Nothing is published if
      the tag and the version in `package.json` differ.
 
+A tag with a hyphen, such as `v0.3.0-rc.1`, becomes a pre-release. Tablets do not install it.
+
 Every push to `main` also publishes `:main` and `:sha-<short>`. These are moving builds for testing, not releases.
 
 ## Using the images
@@ -42,6 +44,8 @@ wget https://github.com/mendesdyl/kiosk-fleet/releases/latest/download/kiosk-age
 sha256sum -c kiosk-agent.tar.gz.sha256 && tar -xzf kiosk-agent.tar.gz
 sudo kiosk-agent/tablet/setup.sh --start-url https://kiosk-1.example.ts.net/
 ```
+
+If the page address contains a password or key, leave out `--start-url` and type the address when setup asks: `sudo` records its command lines in the tablet's log.
 
 If `wget` saved a second copy (`kiosk-agent.tar.gz.1`), start again in an empty folder. Without a
 terminal, setup never asks anything and does not print the token.
