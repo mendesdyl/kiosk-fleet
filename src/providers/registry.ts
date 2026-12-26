@@ -1,5 +1,6 @@
 import { freeKioskProvider } from "./freekiosk/index.js";
 import { fullyKioskProvider } from "./fully-kiosk/index.js";
+import { kioskAgentProvider } from "./kiosk-agent/index.js";
 import { kioskerProvider } from "./kiosker/index.js";
 import type { KioskProvider } from "./types.js";
 
@@ -10,6 +11,7 @@ import type { KioskProvider } from "./types.js";
  */
 const PROVIDERS: readonly KioskProvider[] = [
   kioskerProvider as unknown as KioskProvider,
+  kioskAgentProvider as unknown as KioskProvider,
   fullyKioskProvider as unknown as KioskProvider,
   freeKioskProvider as unknown as KioskProvider,
 ];

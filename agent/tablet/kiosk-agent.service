@@ -1,0 +1,44 @@
+# Cage and the agent on tty1, after Cage's documented systemd setup.
+[Unit]
+Description=Kiosk agent (Cage and Chromium) on tty1
+After=systemd-user-sessions.service plymouth-quit-wait.service dbus.socket systemd-logind.service getty@tty1.service
+Wants=dbus.socket systemd-logind.service
+Conflicts=getty@tty1.service
+ConditionPathExists=/dev/tty0
+# The kiosk must always come back, however often it has failed.
+StartLimitIntervalSec=0
+
+[Service]
+User=kiosk
+# A login session: it gives Cage the screen and creates XDG_RUNTIME_DIR.
+PAMName=kiosk-agent
+WorkingDirectory=/var/lib/kiosk-agent
+Environment=XDG_SESSION_TYPE=wayland
+# Only invisible mouse pointers: a tablet that reports a mouse would show one all the time.
+Environment=XCURSOR_PATH=/opt/kiosk-agent/current/tablet/pointers
+# As root (+), and never a reason not to start (-).
+ExecStartPre=-+/usr/local/lib/kiosk-agent/mice.sh ignore
+# -s keeps Ctrl+Alt+F2 working, for a text login to repair the tablet.
+ExecStart=/usr/bin/cage -d -s -- /usr/bin/node /opt/kiosk-agent/current/main.js
+# The login session moves Cage and everything it starts out of this service, so stopping the
+# service signals Cage alone, which then waits for an agent that was never told to stop.
+ExecStop=-+/usr/bin/pkill --signal TERM --parent $MAINPID
+# Whatever is left would keep port 8090, and the next agent could not listen.
+ExecStopPost=-+/usr/bin/pkill --signal KILL --uid kiosk --full "chromium|/opt/kiosk-agent/"
+ExecStopPost=-+/usr/local/lib/kiosk-agent/mice.sh restore
+TimeoutStopSec=20
+Restart=always
+RestartSec=3
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+StandardInput=tty-fail
+StandardOutput=journal
+StandardError=journal
+UtmpIdentifier=tty1
+UtmpMode=user
+IgnoreSIGPIPE=no
+
+[Install]
+WantedBy=multi-user.target

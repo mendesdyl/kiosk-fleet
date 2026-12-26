@@ -19,5 +19,13 @@
     "outDir": "dist",
     "sourceMap": true
   },
-  "include": ["src", "mock", "scripts", "test", "vitest.config.ts", "drizzle.config.ts"]
+  "include": [
+    "src",
+    "agent/src",
+    "mock",
+    "scripts",
+    "test",
+    "vitest.config.ts",
+    "drizzle.config.ts"
+  ]
 }

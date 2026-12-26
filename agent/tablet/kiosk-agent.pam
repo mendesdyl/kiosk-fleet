@@ -1,0 +1,5 @@
+# Installed as /etc/pam.d/kiosk-agent, for kiosk-agent.service only.
+auth      required  pam_unix.so nullok
+account   required  pam_unix.so
+session   required  pam_unix.so
+session   required  pam_systemd.so

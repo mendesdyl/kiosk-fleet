@@ -20,11 +20,30 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
+      # Before anything is published: tablets compare this version with what they run.
+      - name: Check that the tag matches package.json
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: test "$GITHUB_REF_NAME" = "v$(node -p 'require("./package.json").version')"
       - run: pnpm install --frozen-lockfile
       - run: pnpm run lint
       - run: pnpm run typecheck
       - run: pnpm test
       - run: pnpm run build
+
+  smoke:
+    name: Agent smoke test (real Chromium)
+    # amd64, like the tablet.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run smoke:agent
 
   secrets:
     name: Secret scan (gitleaks)
@@ -40,7 +59,7 @@ jobs:
 
   docker:
     name: Docker image (amd64 + arm64)
-    needs: [check, secrets]
+    needs: [check, secrets, smoke]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -82,9 +101,31 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Create release with generated notes
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # Tablets compare this version to decide whether there is anything to install.
+      - name: Check that the tag matches package.json
+        run: test "$GITHUB_REF_NAME" = "v$(node -p 'require("./package.json").version')"
+      - run: pnpm run package:agent
+      - name: Create the release if needed, and attach the agent
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
-            || gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+          files=(dist-release/kiosk-agent.tar.gz dist-release/kiosk-agent.tar.gz.sha256)
+          # Tablets install whatever GitHub calls the latest release, so v1.2.3-rc.1 must not be it.
+          kind=()
+          case "$GITHUB_REF_NAME" in *-*) kind=(--prerelease) ;; esac
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber "${files[@]}"
+          else
+            # Created with its files, so there is never a latest release without them.
+            gh release create "$GITHUB_REF_NAME" "${files[@]}" --repo "$GITHUB_REPOSITORY" \
+              --verify-tag --generate-notes "${kind[@]}"
+          fi

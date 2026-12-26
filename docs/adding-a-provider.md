@@ -96,7 +96,12 @@ providerContract(myProvider, async () => {
 });
 ```
 
-Then flip `implemented: true`, and remove the `it.todo` in `test/contract/stubs.test.ts`.
+Then flip `implemented: true`, and remove the provider from `test/contract/stubs.test.ts` and the planned list in `test/unit/capabilities.test.ts`.
+
+## Implemented examples
+
+- [Kiosker](../src/providers/kiosker/index.ts) (iOS / iPadOS): a third-party app's API, with a mock in [`mock/kiosker.ts`](../mock/kiosker.ts).
+- [Kiosk Agent](../src/providers/kiosk-agent/index.ts) (Linux): this repository's own agent, with screenshots and response validation. Its [contract test](../test/contract/kiosk-agent.contract.test.ts) runs against both a mock and the real agent code.
 
 ## Worked outline: Fully Kiosk Browser (Android)
 

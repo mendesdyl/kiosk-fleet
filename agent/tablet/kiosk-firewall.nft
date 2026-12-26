@@ -1,0 +1,15 @@
+# New SSH (port 22) connections come only through Tailscale or from the tablet itself.
+# A table of its own: nothing else, Tailscale's rules included, is touched.
+table inet kiosk_agent
+delete table inet kiosk_agent
+table inet kiosk_agent {
+  chain input {
+    type filter hook input priority filter - 10; policy accept;
+    # Matched by name, so the rule holds even if tailscale0 appears later.
+    iifname "lo" accept
+    iifname "tailscale0" accept
+    # Only connection attempts are dropped, so a session that is already open is not cut.
+    # (Judged by the packet itself: connection tracking may not be running yet.)
+    tcp dport 22 tcp flags & (fin | syn | rst | ack) == syn drop
+  }
+}

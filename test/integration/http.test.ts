@@ -46,7 +46,9 @@ describe("HTTP basics (AUTH_MODE=none on loopback)", () => {
     expect(home.status).toBe(200);
     expect(home.headers.get("content-security-policy")).toContain("script-src 'self'");
     expect(home.headers.get("x-frame-options")).toBe("DENY");
-    expect(await home.text()).toContain("No devices yet");
+    const html = await home.text();
+    expect(html).toMatch(/^<!doctype html><html lang="en">/);
+    expect(html).toContain("No devices yet");
     expect((await call("/healthz")).status).toBe(200);
     expect((await call("/static/app.css")).status).toBe(200);
     expect((await call("/static/htmx.min.js")).status).toBe(200);
@@ -133,6 +135,16 @@ describe("HTTP basics (AUTH_MODE=none on loopback)", () => {
       json({ name: "x", provider: "freekiosk", host: "10.0.0.1", token: "t" }, csrf),
     );
     expect(((await stub.json()) as Json).problems.join()).toMatch(/planned but not implemented/);
+  });
+
+  it("gives the device form each app's usual port and token hint", async () => {
+    const { call } = server();
+    const html = await (await call("/devices/new")).text();
+    expect(html).toMatch(/<option value="kiosker"[^>]* data-port="8081"/);
+    expect(html).toMatch(
+      /<option value="kiosk-agent"[^>]* data-port="8090" data-token-label="Agent token/,
+    );
+    expect(html).toContain('<span id="token-label">');
   });
 
   it("tests a connection before saving and reports 401/403/OK", async () => {

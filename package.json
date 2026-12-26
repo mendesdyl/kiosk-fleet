@@ -1,6 +1,6 @@
 {
   "name": "kiosk-fleet",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "An open-source UI to manage kiosk displays over their apps' remote-control APIs.",
   "license": "Apache-2.0",
   "type": "module",
@@ -13,6 +13,9 @@
     "dev": "tsx watch src/index.ts",
     "start": "node dist/src/index.js",
     "build": "tsc -p tsconfig.build.json && node scripts/copy-assets.mjs",
+    "build:agent": "node -e \"require('node:fs').rmSync('dist-agent',{recursive:true,force:true})\" && tsc -p agent/tsconfig.json && node scripts/package-agent.mjs",
+    "package:agent": "pnpm run build:agent && node scripts/package-release.mjs",
+    "smoke:agent": "pnpm run build:agent && docker build -t kiosk-agent-smoke agent/smoke && docker run --rm --init --privileged -v \"$PWD/dist-agent:/agent:ro\" -v \"$PWD/agent/smoke:/smoke:ro\" kiosk-agent-smoke node /smoke/run.mjs",
     "typecheck": "tsc --noEmit",
     "lint": "biome check .",
     "format": "biome check --write .",
