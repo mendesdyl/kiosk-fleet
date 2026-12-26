@@ -270,10 +270,10 @@ export class ChromiumDriver implements BrowserDriver {
     await this.inOrder(run, async () => {
       const cover = run.cover;
       if (!cover) return;
-      await this.send(run, "Target.activateTarget", { targetId: run.target });
-      // Behind the page from here on: nothing may bring it forward again.
-      run.cover = undefined;
       try {
+        await this.send(run, "Target.activateTarget", { targetId: run.target });
+        // Behind the page from here on: nothing may bring it forward again.
+        run.cover = undefined;
         await this.send(run, "Target.closeTarget", { targetId: cover.targetId });
       } catch (err) {
         await this.clearStrays(run);

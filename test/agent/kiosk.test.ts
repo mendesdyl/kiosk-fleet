@@ -148,6 +148,51 @@ describe("blackout", () => {
     expect(errors).toEqual(["Blackout could not be reapplied: Error"]);
   });
 
+  it("keeps an active blackout when a replacement is sent during a restart", async () => {
+    await kiosk.run(on(60, "First"));
+    driver.crash();
+    await advance(10_000);
+    await expect(kiosk.run(on(600, "Second"))).rejects.toBeInstanceOf(BrowserDownError);
+    expect(visible()).toBe(true);
+    driver.restart();
+    await advance(0);
+    expect(driver.cover).toContain("First");
+    await advance(49_999);
+    expect(visible()).toBe(true);
+    await advance(1);
+    expect(visible()).toBe(false);
+    expect(driver.cover).toBeUndefined();
+  });
+
+  it("keeps a blackout when Chromium dies again while it is being reapplied", async () => {
+    await kiosk.run(on(60));
+    driver.crash();
+    driver.failures.showCover = new BrowserDownError();
+    driver.restart();
+    await advance(10_000);
+    expect(visible()).toBe(true);
+    delete driver.failures.showCover;
+    driver.crash();
+    driver.restart();
+    await advance(0);
+    expect(driver.cover).toContain("Closed");
+    await advance(49_999);
+    expect(visible()).toBe(true);
+    await advance(1);
+    expect(visible()).toBe(false);
+    expect(driver.cover).toBeUndefined();
+  });
+
+  it("starts none while the browser is down", async () => {
+    driver.crash();
+    await expect(kiosk.run(on())).rejects.toBeInstanceOf(BrowserDownError);
+    expect(visible()).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+    driver.restart();
+    await advance(0);
+    expect(driver.cover).toBeUndefined();
+  });
+
   it("clears when turned off with the browser down, and does not return", async () => {
     await kiosk.run(on());
     driver.crash();
@@ -163,6 +208,7 @@ describe("blackout", () => {
     driver.failures.hideCover = new Error("no");
     await advance(60_000);
     expect(visible()).toBe(false);
+    expect(driver.cover).toBeUndefined();
     expect(errors).toEqual(["Blackout did not lift: Error"]);
   });
 

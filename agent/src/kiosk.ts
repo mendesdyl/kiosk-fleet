@@ -1,4 +1,4 @@
-import type { BrowserDriver } from "./browser.js";
+import { BrowserDownError, type BrowserDriver } from "./browser.js";
 import type { AgentCommand } from "./command.js";
 import { coverHtml } from "./cover.js";
 
@@ -81,12 +81,13 @@ export class Kiosk {
     this.cover = cover;
   }
 
-  // The driver leaves no cover behind a failure, so none is reported.
+  // The driver leaves no cover behind a failure, so none is reported. A browser that is down has
+  // failed at nothing: an active blackout stays, to return when it is back up.
   private async place(html: string): Promise<void> {
     try {
       await this.browser.showCover(html);
     } catch (err) {
-      this.clear();
+      if (!(err instanceof BrowserDownError)) this.clear();
       throw err;
     }
   }

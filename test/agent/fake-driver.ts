@@ -58,8 +58,12 @@ export class FakeDriver implements BrowserDriver {
   }
 
   async hideCover(): Promise<void> {
-    await this.act("hideCover");
-    this.cover = undefined;
+    try {
+      await this.act("hideCover");
+    } finally {
+      // The real driver only fails a hide by giving up the browser, which takes the cover too.
+      this.cover = undefined;
+    }
   }
 
   async screenshot(): Promise<Buffer> {

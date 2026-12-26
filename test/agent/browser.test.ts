@@ -869,6 +869,37 @@ describe("cover", () => {
     expect(process.killed).toBe(true);
   });
 
+  it("closes the cover even when the page cannot be brought forward first", async () => {
+    const process = await started();
+    await driver.showCover("x");
+    let asked = 0;
+    chromium.handlers["Target.activateTarget"] = () => {
+      if (++asked === 1) throw new Error("no");
+      return {};
+    };
+    chromium.handlers["Target.getTargets"] = () => ({
+      targetInfos: [
+        { targetId: "kiosk", type: "page" },
+        { targetId: "tab-1", type: "page" },
+      ],
+    });
+    await driver.hideCover();
+    expect(process.sent("Target.closeTarget").map((c) => c.params.targetId)).toEqual(["tab-1"]);
+    expect(driver.up).toBe(true);
+    await driver.screenshot();
+    expect(process.sent("Page.captureScreenshot")[0]?.sessionId).toBe("session-kiosk");
+  });
+
+  it("restarts Chromium when the page cannot be brought forward at all", async () => {
+    const process = await started();
+    await driver.showCover("x");
+    chromium.handlers["Target.activateTarget"] = () => {
+      throw new Error("no");
+    };
+    await expect(driver.hideCover()).rejects.toThrow("no");
+    expect(process.killed).toBe(true);
+  });
+
   it("forgets a cover that was closed from outside", async () => {
     const process = await started();
     await driver.showCover("x");
