@@ -12,6 +12,9 @@ export interface Call {
 type Handler = (call: Call) => unknown;
 export const NEVER = Symbol("never reply");
 
+/** How an address answers: a page, a 502 page, no connection, nothing to show (204), or not yet. */
+export type Outcome = "ok" | 502 | "refused" | "nothing" | "pending";
+
 export interface HistoryState {
   currentIndex: number;
   entries: { id: number; url: string }[];
@@ -28,6 +31,10 @@ export class FakeProcess implements BrowserProcess {
   private exitListener?: () => void;
   private tabs = 0;
   private buffer = "";
+  private readonly ids: number[] = [];
+  private address = "about:blank";
+  private showingError = false;
+  private loads = 0;
 
   constructor(private readonly chromium: FakeChromium) {
     this.output.on("data", (chunk: Buffer) => {
@@ -58,6 +65,11 @@ export class FakeProcess implements BrowserProcess {
     this.input.write(`${JSON.stringify({ method, params, sessionId })}\0`);
   }
 
+  /** Answers a call that was left unanswered. */
+  answer(call: Call, result: object): void {
+    this.write({ id: this.ids[this.calls.indexOf(call)], result });
+  }
+
   methods(): string[] {
     return this.calls.map((c) => c.method);
   }
@@ -69,6 +81,7 @@ export class FakeProcess implements BrowserProcess {
   private receive(call: Call & { id: number }): void {
     const { id, ...rest } = call;
     this.calls.push(rest);
+    this.ids.push(id);
     let message: object;
     try {
       const handler = this.chromium.handlers[call.method];
@@ -78,11 +91,65 @@ export class FakeProcess implements BrowserProcess {
     } catch (err) {
       message = { id, error: { message: (err as Error).message } };
     }
+    this.write(message);
+  }
+
+  private write(message: object): void {
     if (!this.input.writableEnded) this.input.write(`${JSON.stringify(message)}\0`);
+  }
+
+  private load(address: string): object {
+    const loaderId = `nav-${++this.loads}`;
+    const [url = "", fragment] = address.split("#");
+    const session = "session-kiosk";
+    const emit = (method: string, params: object) => this.emit(method, params, session);
+    const commit = (frame: object) =>
+      emit("Page.frameNavigated", { frame: { id: "kiosk", loaderId, ...frame } });
+    const respond = (status: number) =>
+      emit("Network.responseReceived", {
+        type: "Document",
+        frameId: "kiosk",
+        loaderId,
+        response: { status, url },
+      });
+    const outcome = this.chromium.site[address] ?? "ok";
+    emit("Network.requestWillBeSent", {
+      type: "Document",
+      frameId: "kiosk",
+      loaderId,
+      request: { url },
+    });
+    if (outcome === "pending") return { frameId: "kiosk", loaderId };
+    if (outcome === "nothing") {
+      respond(204);
+      emit("Network.loadingFailed", { requestId: loaderId });
+      return { frameId: "kiosk", loaderId, errorText: "net::ERR_ABORTED" };
+    }
+    this.address = address;
+    this.showingError = outcome === "refused";
+    if (outcome === "refused") {
+      commit({ url: "chrome-error://chromewebdata/", unreachableUrl: address });
+      return { frameId: "kiosk", loaderId, errorText: "net::ERR_CONNECTION_REFUSED" };
+    }
+    respond(outcome === "ok" ? 200 : outcome);
+    commit({ url, urlFragment: fragment === undefined ? undefined : `#${fragment}` });
+    return { frameId: "kiosk", loaderId };
   }
 
   private defaults({ method, params, sessionId }: Call): unknown {
     switch (method) {
+      case "Page.navigate": {
+        const base = (address: string) => address.split("#")[0];
+        const sameDocument =
+          !this.showingError && params.url.includes("#") && base(params.url) === base(this.address);
+        if (!sameDocument) return this.load(params.url);
+        this.address = params.url;
+        this.emit("Page.navigatedWithinDocument", { url: params.url }, sessionId);
+        return { frameId: "kiosk" };
+      }
+      case "Page.reload":
+        this.load(this.address);
+        return {};
       case "Target.getTargets":
         return {
           targetInfos: [
@@ -110,6 +177,7 @@ export class FakeProcess implements BrowserProcess {
 export class FakeChromium {
   readonly processes: FakeProcess[] = [];
   readonly handlers: Record<string, Handler> = {};
+  readonly site: Record<string, Outcome> = {};
   history: HistoryState = { currentIndex: 0, entries: [{ id: 1, url: "about:blank" }] };
 
   readonly launch = (): FakeProcess => {

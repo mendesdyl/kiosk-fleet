@@ -61,17 +61,25 @@ const event = async (method: string, params: object, sessionId?: string) => {
 
 const onKiosk = (method: string, params: object) => event(method, params, "session-kiosk");
 
-const unreachable = (url: string) =>
-  onKiosk("Page.frameNavigated", {
-    frame: {
-      id: "kiosk",
-      loaderId: "e",
-      url: "chrome-error://chromewebdata/",
-      unreachableUrl: url,
-    },
+const request = (loaderId: string) =>
+  onKiosk("Network.requestWillBeSent", {
+    type: "Document",
+    frameId: "kiosk",
+    loaderId,
+    request: { url: OTHER },
   });
 
-const response = (status: number, over: object = {}) =>
+const unreachableEvent = (url: string, loaderId: string) =>
+  onKiosk("Page.frameNavigated", {
+    frame: { id: "kiosk", loaderId, url: "chrome-error://chromewebdata/", unreachableUrl: url },
+  });
+
+const unreachable = async (url: string) => {
+  await request("e");
+  await unreachableEvent(url, "e");
+};
+
+const responseEvent = (status: number, over: object = {}) =>
   onKiosk("Network.responseReceived", {
     type: "Document",
     frameId: "kiosk",
@@ -80,8 +88,15 @@ const response = (status: number, over: object = {}) =>
     ...over,
   });
 
-const loaded = (url = OTHER, loaderId = "L1", over: object = {}) =>
-  onKiosk("Page.frameNavigated", { frame: { id: "kiosk", loaderId, url, ...over } });
+const response = async (status: number, over: object = {}) => {
+  await request("L1");
+  await responseEvent(status, over);
+};
+
+const loaded = async (url = OTHER, loaderId = "L1", over: object = {}) => {
+  await request(loaderId);
+  await onKiosk("Page.frameNavigated", { frame: { id: "kiosk", loaderId, url, ...over } });
+};
 
 const popup = (method: "Created" | "InfoChanged", url: string, targetId = "pop") =>
   event(`Target.target${method}`, {
@@ -327,6 +342,117 @@ describe("page failures", () => {
     expect(urls()).toEqual([START, OTHER]);
   });
 
+  const FRAGMENT = `${OTHER}#view`;
+  const reloads = () => chromium.current.sent("Page.reload").length;
+
+  it("retries a 502 on an address with a fragment", async () => {
+    await started();
+    chromium.site[FRAGMENT] = 502;
+    await driver.navigate(FRAGMENT);
+    await advance(30_000);
+    expect(reloads()).toBe(1);
+    await advance(30_000);
+    expect(reloads()).toBe(2);
+    delete chromium.site[FRAGMENT];
+    await advance(30_000);
+    await advance(60_000);
+    expect(reloads()).toBe(3);
+  });
+
+  it("loads the address again when told to navigate to the failed one", async () => {
+    await started();
+    chromium.site[FRAGMENT] = 502;
+    await driver.navigate(FRAGMENT);
+    delete chromium.site[FRAGMENT];
+    await driver.navigate(FRAGMENT);
+    await settle();
+    expect(reloads()).toBe(1);
+    await advance(60_000);
+    expect(urls()).toEqual([START, FRAGMENT, FRAGMENT]);
+  });
+
+  it("does not reload for a late reply once something newer was asked for", async () => {
+    const process = await started();
+    chromium.handlers["Page.navigate"] = () => NEVER;
+    const first = driver.navigate(FRAGMENT);
+    await advance(300);
+    await first;
+    delete chromium.handlers["Page.navigate"];
+    await driver.navigate(START);
+    const held = process.sent("Page.navigate")[1];
+    if (!held) throw new Error("no call was held");
+    process.answer(held, { frameId: "kiosk" });
+    await settle();
+    expect(reloads()).toBe(0);
+  });
+
+  it("keeps retrying while attempts come to nothing", async () => {
+    await started();
+    chromium.site[OTHER] = "refused";
+    await driver.navigate(OTHER);
+    chromium.site[OTHER] = "nothing";
+    await advance(30_000);
+    await advance(30_000);
+    await advance(30_000);
+    expect(urls()).toEqual([START, OTHER, OTHER, OTHER, OTHER]);
+    delete chromium.site[OTHER];
+    await advance(30_000);
+    await advance(60_000);
+    expect(urls()).toHaveLength(6);
+  });
+
+  it("keeps retrying after a navigate command that commits nothing", async () => {
+    await started();
+    chromium.site[OTHER] = "refused";
+    await driver.navigate(OTHER);
+    chromium.site[`${START}/file`] = "nothing";
+    await driver.navigate(`${START}/file`);
+    await advance(30_000);
+    expect(urls().at(-1)).toBe(OTHER);
+  });
+
+  it("does not interrupt a slow page to retry the failed one", async () => {
+    await started();
+    chromium.site[OTHER] = "refused";
+    await driver.navigate(OTHER);
+    chromium.site[`${START}/slow`] = "pending";
+    await driver.navigate(`${START}/slow`);
+    await advance(30_000);
+    await advance(30_000);
+    expect(urls().at(-1)).toBe(`${START}/slow`);
+  });
+
+  it.each([
+    ["502", () => responseEvent(502, { loaderId: "old" })],
+    ["unreachable page", () => unreachableEvent(OTHER, "old")],
+  ])("ignores a late %s from the previous page", async (_, late) => {
+    await started();
+    await driver.navigate(START);
+    await late();
+    await advance(60_000);
+    expect(urls()).toEqual([START, START]);
+  });
+
+  it("retries a start page that is refused outright", async () => {
+    chromium.handlers["Page.navigate"] = () => {
+      throw new Error("Cannot navigate");
+    };
+    await started();
+    delete chromium.handlers["Page.navigate"];
+    await advance(30_000);
+    expect(urls()).toEqual([START, START]);
+    await advance(60_000);
+    expect(urls()).toHaveLength(2);
+  });
+
+  it("retries a start page that comes to nothing", async () => {
+    chromium.site[START] = "nothing";
+    await started();
+    await advance(30_000);
+    await advance(30_000);
+    expect(urls()).toEqual([START, START, START]);
+  });
+
   it("reloads the kiosk page when it crashes", async () => {
     const process = await started();
     await onKiosk("Inspector.targetCrashed", {});
@@ -515,7 +641,8 @@ describe("popups", () => {
     expect(process.sent("Target.closeTarget")).toHaveLength(1);
   });
 
-  const windowOpen = (url: string) => onKiosk("Page.windowOpen", { url });
+  const windowOpen = (url: string, userGesture = true) =>
+    onKiosk("Page.windowOpen", { url, userGesture });
   const closed = () => chromium.current.sent("Target.closeTarget").map((c) => c.params.targetId);
 
   it("loads the announced address at once and closes the tab as soon as it appears", async () => {
@@ -570,6 +697,37 @@ describe("popups", () => {
     await advance(5000);
     await popup("Created", "");
     expect(closed()).toEqual([]);
+  });
+
+  it("ignores the announcement of a tab Chromium blocked", async () => {
+    await started();
+    await windowOpen(OTHER, false);
+    expect(urls()).toEqual([START]);
+    await popup("Created", "");
+    expect(closed()).toEqual([]);
+  });
+
+  it("brings the page forward and tries again when a tab does not close", async () => {
+    const process = await started();
+    let tries = 0;
+    chromium.handlers["Target.closeTarget"] = () => (++tries === 1 ? NEVER : {});
+    await popup("Created", OTHER);
+    await advance(3000);
+    expect(closed()).toEqual(["pop", "pop"]);
+    expect(process.sent("Target.activateTarget").at(-1)?.params).toEqual({ targetId: "kiosk" });
+    expect(process.killed).toBe(false);
+  });
+
+  it("restarts Chromium when a tab cannot be closed", async () => {
+    const process = await started();
+    await driver.showCover("x");
+    chromium.handlers["Target.closeTarget"] = () => NEVER;
+    await popup("Created", OTHER);
+    for (let i = 0; i < 3; i++) {
+      await advance(3000);
+      expect(process.sent("Target.activateTarget").at(-1)?.params).toEqual({ targetId: "tab-1" });
+    }
+    expect(process.killed).toBe(true);
   });
 
   it("keeps the cover in front of an announced tab", async () => {
@@ -671,6 +829,40 @@ describe("cover", () => {
     chromium.handlers["Target.createTarget"] = () => NEVER;
     chromium.handlers["Target.getTargets"] = () => NEVER;
     const failure = expect(driver.showCover("x")).rejects.toThrow("timed out");
+    await advance(3000);
+    await advance(3000);
+    await failure;
+    expect(process.killed).toBe(true);
+  });
+
+  it("leaves no cover behind when closing it fails", async () => {
+    const process = await started();
+    await driver.showCover("x");
+    let tries = 0;
+    chromium.handlers["Target.closeTarget"] = () => (++tries === 1 ? NEVER : {});
+    chromium.handlers["Target.getTargets"] = () => ({
+      targetInfos: [
+        { targetId: "kiosk", type: "page" },
+        { targetId: "tab-1", type: "page" },
+      ],
+    });
+    const hidden = driver.hideCover();
+    await advance(3000);
+    await hidden;
+    expect(tries).toBe(2);
+    const before = process.calls.length;
+    await popup("Created", "");
+    expect(process.calls.slice(before)).toEqual([]);
+  });
+
+  it("restarts Chromium when the cover cannot be closed at all", async () => {
+    const process = await started();
+    await driver.showCover("x");
+    chromium.handlers["Target.closeTarget"] = () => NEVER;
+    chromium.handlers["Target.getTargets"] = () => ({
+      targetInfos: [{ targetId: "tab-1", type: "page" }],
+    });
+    const failure = expect(driver.hideCover()).rejects.toThrow("timed out");
     await advance(3000);
     await advance(3000);
     await failure;

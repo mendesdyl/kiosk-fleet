@@ -98,6 +98,9 @@ export function launchChromium(
 
 const NAVIGATION_WAIT_MS = 250;
 const RETRY_MS = 30_000;
+// A retry leaves a page still waiting for its server alone, but not for ever.
+const PENDING_MS = 5 * 60_000;
+const CLOSE_ATTEMPTS = 3;
 // The page usually announces a new tab's address. A tab opened by a frame inside it does not, and
 // its address stays empty until its server answers. One that reports another kind never will.
 const POPUP_PENDING_MS = 30_000;
@@ -135,6 +138,9 @@ interface Frame {
 // The fields used from the events listened to.
 interface EventParams {
   url: string;
+  userGesture: boolean;
+  requestId: string;
+  request: { url: string };
   targetInfo: TargetInfo;
   targetId: string;
   sessionId: string;
@@ -172,8 +178,16 @@ interface Run {
   opens: { url?: string; at: number }[];
   health?: NodeJS.Timeout;
   crashedAt?: number;
+  /** The address to retry until some page loads. */
+  wanted?: string;
   retry?: NodeJS.Timeout;
+  crashRetry?: NodeJS.Timeout;
+  /** The newest document asked for; failures of earlier ones are out of date. */
+  loader?: string;
+  pendingSince?: number;
   failedLoader?: string;
+  /** Counts navigation commands, to tell whether a late reply is still the newest. */
+  commands: number;
   dialogOpen: boolean;
 }
 
@@ -257,8 +271,14 @@ export class ChromiumDriver implements BrowserDriver {
       const cover = run.cover;
       if (!cover) return;
       await this.send(run, "Target.activateTarget", { targetId: run.target });
-      await this.send(run, "Target.closeTarget", { targetId: cover.targetId });
+      // Behind the page from here on: nothing may bring it forward again.
       run.cover = undefined;
+      try {
+        await this.send(run, "Target.closeTarget", { targetId: cover.targetId });
+      } catch (err) {
+        await this.clearStrays(run);
+        if (run.dead) throw err;
+      }
     });
   }
 
@@ -309,6 +329,7 @@ export class ChromiumDriver implements BrowserDriver {
       coverQueue: Promise.resolve(),
       popups: new Map(),
       opens: [],
+      commands: 0,
       dialogOpen: false,
     };
     this.run = run;
@@ -334,6 +355,8 @@ export class ChromiumDriver implements BrowserDriver {
     if (run.dead) return;
     run.upAt = Date.now();
     this.watch(run);
+    // Wanted until it loads: an attempt can be refused outright or come to nothing.
+    run.wanted = this.startUrl;
     this.go(run, "Page.navigate", { url: this.startUrl }).catch((err) =>
       this.log(`The start page was not opened: ${reason(err)}`),
     );
@@ -392,6 +415,7 @@ export class ChromiumDriver implements BrowserDriver {
     if (run !== this.run || run.dead) return;
     run.dead = true;
     clearTimeout(run.retry);
+    clearTimeout(run.crashRetry);
     clearInterval(run.health);
     for (const { timer } of run.popups.values()) clearTimeout(timer);
     if (why && this.running) this.log(`Stopping Chromium: ${why}`);
@@ -434,17 +458,40 @@ export class ChromiumDriver implements BrowserDriver {
 
   /** A navigation command. Chromium answers only once the server does, so do not wait for that. */
   private async go(run: Run, method: string, params: object = {}): Promise<void> {
-    this.cancelRetry(run);
+    const command = ++run.commands;
+    const { loader } = run;
+    clearTimeout(run.crashRetry);
+    // Gives what was just asked for its full time before the failed address is retried.
+    this.armRetry(run);
     if (run.dialogOpen) {
       run.dialogOpen = false;
       this.send(run, "Page.handleJavaScriptDialog", { accept: false }, run.session).catch((err) =>
         this.log(`A dialog was not dismissed: ${reason(err)}`),
       );
     }
+    const sent = this.send<{ loaderId?: string; errorText?: string }>(
+      run,
+      method,
+      params,
+      run.session,
+    );
+    if (method === "Page.navigate") {
+      sent.then(
+        ({ loaderId, errorText }) => {
+          // No loader means Chromium only moved within the page on screen, which may be an
+          // error page, so ask for it again.
+          if (loaderId || errorText || command !== run.commands || loader !== run.loader) return;
+          this.send(run, "Page.reload", {}, run.session).catch((err) =>
+            this.log(`The page was not reloaded: ${reason(err)}`),
+          );
+        },
+        () => {}, // Reported by the race below, or too late to matter.
+      );
+    }
     let timer: NodeJS.Timeout | undefined;
     try {
       await Promise.race([
-        this.send(run, method, params, run.session),
+        sent,
         new Promise<void>((resolve) => {
           timer = setTimeout(resolve, NAVIGATION_WAIT_MS);
         }),
@@ -535,7 +582,8 @@ export class ChromiumDriver implements BrowserDriver {
     if (method === "Inspector.targetCrashed") {
       this.pageCrashed(run);
     } else if (method === "Page.windowOpen") {
-      this.announced(run, params.url);
+      // Also raised for a window.open that Chromium then blocks, which has no gesture.
+      if (params.userGesture) this.announced(run, params.url);
     } else if (method === "Page.javascriptDialogOpening") {
       // Leaving the page is always allowed; any other dialog waits for the next navigation.
       if (params.type !== "beforeunload") run.dialogOpen = true;
@@ -546,19 +594,64 @@ export class ChromiumDriver implements BrowserDriver {
       }
     } else if (method === "Page.javascriptDialogClosed") {
       run.dialogOpen = false;
+    } else if (method === "Network.requestWillBeSent") {
+      const { type, frameId, loaderId } = params;
+      // A redirect repeats the loader it belongs to.
+      if (type === "Document" && frameId === run.target && loaderId !== run.loader) {
+        run.loader = loaderId;
+        run.pendingSince = Date.now();
+      }
+    } else if (method === "Network.loadingFailed") {
+      if (params.requestId === run.loader) run.pendingSince = undefined;
     } else if (method === "Network.responseReceived") {
       // An error page with a body loads like any other; only its status shows the failure.
       const { type, frameId, loaderId, response } = params;
-      if (type === "Document" && frameId === run.target && response.status >= 500) {
+      if (type !== "Document" || frameId !== run.target || this.outOfDate(run, loaderId)) return;
+      run.pendingSince = undefined;
+      if (response.status >= 500) {
         run.failedLoader = loaderId;
-        this.retryLater(run, response.url, `HTTP ${response.status}`);
+        this.failed(run, response.url, `HTTP ${response.status}`);
       }
     } else if (method === "Page.frameNavigated" && !params.frame.parentId) {
       const { unreachableUrl, loaderId, url, urlFragment = "" } = params.frame;
-      if (unreachableUrl) this.retryLater(run, unreachableUrl, "unreachable");
-      else if (loaderId === run.failedLoader) this.retryLater(run, url + urlFragment, "HTTP error");
-      else this.cancelRetry(run);
+      if (loaderId === run.loader) run.pendingSince = undefined;
+      const failure = unreachableUrl !== undefined || loaderId === run.failedLoader;
+      if (failure) {
+        if (this.outOfDate(run, loaderId)) return;
+        this.failed(run, unreachableUrl ?? url + urlFragment, "error page");
+      } else if (isWebUrl(url)) {
+        run.wanted = undefined;
+        clearTimeout(run.retry);
+      }
     }
+  }
+
+  private outOfDate(run: Run, loaderId: string): boolean {
+    return run.loader !== undefined && loaderId !== run.loader;
+  }
+
+  private failed(run: Run, url: string, why: string): void {
+    if (run.dead || !isWebUrl(url)) return;
+    this.log(`The page failed to load (${why}); retrying in ${RETRY_MS / 1000} s`);
+    run.wanted = url;
+    this.armRetry(run);
+  }
+
+  private armRetry(run: Run): void {
+    clearTimeout(run.retry);
+    if (run.wanted !== undefined) run.retry = setTimeout(() => this.retry(run), RETRY_MS);
+  }
+
+  private retry(run: Run): void {
+    const { wanted: url, pendingSince } = run;
+    if (url === undefined) return;
+    if (pendingSince !== undefined && Date.now() - pendingSince < PENDING_MS) {
+      this.armRetry(run);
+      return;
+    }
+    this.go(run, "Page.navigate", { url }).catch((err) =>
+      this.log(`The page was not retried: ${reason(err)}`),
+    );
   }
 
   // A page that crashes as it loads would otherwise reload in a tight loop.
@@ -573,35 +666,18 @@ export class ChromiumDriver implements BrowserDriver {
       return;
     }
     this.log(`The page crashed again; reloading in ${RETRY_MS / 1000} s`);
-    this.scheduleRetry(run, () => {
+    clearTimeout(run.crashRetry);
+    run.crashRetry = setTimeout(() => {
       // Counted from here, so the next crash of the same loop waits too.
       run.crashedAt = Date.now();
       this.reloadCrashed(run);
-    });
+    }, RETRY_MS);
   }
 
   private reloadCrashed(run: Run): void {
     this.send(run, "Page.reload", {}, run.session).catch((err) =>
       this.abandon(run, `the crashed page could not be reloaded: ${reason(err)}`),
     );
-  }
-
-  private retryLater(run: Run, url: string, why: string): void {
-    if (run.dead || !isWebUrl(url)) return;
-    if (!run.retry) this.log(`The page failed to load (${why}); retrying in ${RETRY_MS / 1000} s`);
-    this.scheduleRetry(run, () => {
-      this.go(run, "Page.navigate", { url }).catch((err) => this.retryLater(run, url, reason(err)));
-    });
-  }
-
-  private scheduleRetry(run: Run, retry: () => void): void {
-    clearTimeout(run.retry);
-    run.retry = setTimeout(retry, RETRY_MS);
-  }
-
-  private cancelRetry(run: Run): void {
-    clearTimeout(run.retry);
-    run.retry = undefined;
   }
 
   // A link or window.open makes a tab nobody can close, so its address moves to the kiosk page.
@@ -661,10 +737,21 @@ export class ChromiumDriver implements BrowserDriver {
     this.closePopup(run, targetId);
   }
 
-  private closePopup(run: Run, targetId: string): void {
-    this.send(run, "Target.closeTarget", { targetId })
-      .then(() => this.bringToFront(run, run.cover?.targetId ?? run.target))
-      .catch((err) => this.log(`A new tab was not closed: ${reason(err)}`));
+  private async closePopup(run: Run, targetId: string): Promise<void> {
+    for (let attempt = 1; ; attempt++) {
+      const failure = await this.send(run, "Target.closeTarget", { targetId }).then(
+        () => undefined,
+        reason,
+      );
+      if (run.dead) return;
+      // Whether or not it closed, the new tab must not stay in front.
+      this.bringToFront(run, run.cover?.targetId ?? run.target);
+      if (failure === undefined || !run.popups.has(targetId)) return;
+      if (attempt === CLOSE_ATTEMPTS) {
+        this.abandon(run, `a new tab could not be closed: ${failure}`);
+        return;
+      }
+    }
   }
 
   private bringToFront(run: Run, targetId: string): void {
