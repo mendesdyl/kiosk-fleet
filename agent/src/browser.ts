@@ -638,6 +638,8 @@ export class ChromiumDriver implements BrowserDriver {
   }
 
   private armRetry(run: Run): void {
+    // A command can resume after its run was given up on.
+    if (run.dead) return;
     clearTimeout(run.retry);
     if (run.wanted !== undefined) run.retry = setTimeout(() => this.retry(run), RETRY_MS);
   }

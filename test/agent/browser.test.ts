@@ -983,3 +983,30 @@ describe("launchChromium", () => {
     process.kill();
   });
 });
+
+describe("a run that has been given up on", () => {
+  it("arms no timer when a command's reply arrives just before the page is closed", async () => {
+    const process = await started();
+    process.diesWhenKilled = false;
+    await unreachable(OTHER);
+    chromium.history = {
+      currentIndex: 1,
+      entries: [
+        { id: 1, url: START },
+        { id: 2, url: OTHER },
+      ],
+    };
+    chromium.handlers["Page.getNavigationHistory"] = () => NEVER;
+    const back = driver.back().catch(() => {});
+    await settle();
+    const [call] = process.sent("Page.getNavigationHistory");
+    if (!call) throw new Error("The history was not asked for");
+    // Both in one turn, so the command carries on only after the run is dead.
+    process.answer(call, chromium.history);
+    process.emit("Target.targetDestroyed", { targetId: "kiosk" });
+    await back;
+    await settle();
+    expect(vi.getTimerCount()).toBe(0);
+    process.exit();
+  });
+});
