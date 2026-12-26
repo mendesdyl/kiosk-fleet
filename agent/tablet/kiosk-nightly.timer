@@ -1,0 +1,9 @@
+[Unit]
+Description=Run the nightly kiosk job at 04:00
+
+[Timer]
+OnCalendar=*-*-* 04:00
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

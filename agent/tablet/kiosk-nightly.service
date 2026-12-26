@@ -1,0 +1,7 @@
+[Unit]
+Description=Nightly kiosk restart, or reboot when an update asks for it
+After=apt-daily.service apt-daily-upgrade.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/kiosk-agent/nightly.sh
