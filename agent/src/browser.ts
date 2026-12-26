@@ -111,6 +111,8 @@ const POPUP_EMPTY_MS = 10_000;
 const OPEN_MATCH_MS = 5000;
 const CHECK_MS = 30_000;
 const CHECK_FAILURES = 3;
+// Nobody sees the picture taken for a check.
+const CHECK_QUALITY = 1;
 const CRASH_LOOP_MS = 30_000;
 const HEALTHY_MS = 60_000;
 const STOP_MS = 5000;
@@ -295,13 +297,16 @@ export class ChromiumDriver implements BrowserDriver {
   }
 
   async screenshot(): Promise<Buffer> {
-    const run = this.ready();
+    return this.capture(this.ready(), 70);
+  }
+
+  private capture(run: Run, quality: number): Promise<Buffer> {
     // Queued with the cover, because capturing a tab that is not in front often never answers.
     return this.inOrder(run, async () => {
       const { data } = await this.send<{ data: string }>(
         run,
         "Page.captureScreenshot",
-        { format: "jpeg", quality: 70 },
+        { format: "jpeg", quality },
         run.cover?.session ?? run.session,
       );
       return Buffer.from(data, "base64");
@@ -371,18 +376,27 @@ export class ChromiumDriver implements BrowserDriver {
     }
   }
 
-  // A frozen browser keeps its process and pipe, so only silence shows it.
+  // A frozen browser keeps its process and pipe, so only silence shows it. The picture can also
+  // freeze alone, after the graphics driver refused some: Chromium still answers and accepts
+  // commands, but a screenshot, which needs a newly drawn picture, never comes.
   private watch(run: Run): void {
-    let failures = 0;
-    run.health = setInterval(() => {
-      this.send(run, "Browser.getVersion").then(
+    const giveUpAfterFailures = (why: string) => {
+      let failures = 0;
+      return [
         () => {
           failures = 0;
         },
         () => {
-          if (++failures === CHECK_FAILURES) this.abandon(run, "it stopped answering");
+          if (++failures === CHECK_FAILURES) this.abandon(run, why);
         },
-      );
+      ] as const;
+    };
+    const answers = giveUpAfterFailures("it stopped answering");
+    const pictures = giveUpAfterFailures("the picture is frozen");
+    run.health = setInterval(() => {
+      this.send(run, "Browser.getVersion").then(...answers);
+      // An open dialog holds the page still until the next navigation.
+      if (!run.dialogOpen) this.capture(run, CHECK_QUALITY).then(...pictures);
     }, CHECK_MS);
   }
 
