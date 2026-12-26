@@ -124,7 +124,7 @@ ssh -o PreferredAuthentications=publickey alex@100.64.0.10 true
 
 ### The page
 
-Have the full address, starting with `http://` or `https://`, and check that it opens in the tablet's browser. The kiosk is for viewing and tapping: there is no on-screen keyboard.
+Have the full address, starting with `http://` or `https://`, and check that it opens in the tablet's browser. The kiosk is for viewing and tapping: there is no on-screen keyboard. A mouse or touchpad is ignored while the kiosk runs.
 
 ## 6. Install the kiosk
 

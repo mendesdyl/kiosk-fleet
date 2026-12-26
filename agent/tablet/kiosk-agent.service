@@ -16,6 +16,8 @@ WorkingDirectory=/var/lib/kiosk-agent
 Environment=XDG_SESSION_TYPE=wayland
 # Only invisible mouse pointers: a tablet that reports a mouse would show one all the time.
 Environment=XCURSOR_PATH=/opt/kiosk-agent/current/tablet/pointers
+# As root (+), and never a reason not to start (-).
+ExecStartPre=-+/usr/local/lib/kiosk-agent/mice.sh ignore
 # -s keeps Ctrl+Alt+F2 working, for a text login to repair the tablet.
 ExecStart=/usr/bin/cage -d -s -- /usr/bin/node /opt/kiosk-agent/current/main.js
 # The login session moves Cage and everything it starts out of this service, so stopping the
@@ -23,6 +25,7 @@ ExecStart=/usr/bin/cage -d -s -- /usr/bin/node /opt/kiosk-agent/current/main.js
 ExecStop=-+/usr/bin/pkill --signal TERM --parent $MAINPID
 # Whatever is left would keep port 8090, and the next agent could not listen.
 ExecStopPost=-+/usr/bin/pkill --signal KILL --uid kiosk --full "chromium|/opt/kiosk-agent/"
+ExecStopPost=-+/usr/local/lib/kiosk-agent/mice.sh restore
 TimeoutStopSec=20
 Restart=always
 RestartSec=3
